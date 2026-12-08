@@ -12,7 +12,7 @@
     },
     {
       "id": "SEARCH-CONTINUITY",
-      "contract": "Completed searches retain owned handles for later follow-ups; query starts a new conversation",
+      "contract": "Completed searches retain owned handles for later follow-ups. A rejected submission exposes the handle and preserves the last completed turn for reading or retry.",
       "tests": [
         "page-loading.test.ts",
         "tool-contract.test.ts"
@@ -20,14 +20,21 @@
     },
     {
       "id": "SEARCH-COMPOSER",
-      "contract": "Only a visible, unambiguous follow-up composer and its scoped submit control may submit a continuation",
+      "contract": "Only a visible, unambiguous conversation composer may submit a continuation. Ask anything is supported within the AI Mode input plate while generic inputs and global search remain untouched.",
+      "tests": [
+        "page-loading.test.ts"
+      ]
+    },
+    {
+      "id": "SEARCH-LINKS-ONLY",
+      "contract": "A links-only response triggers one fresh conversation for the exact question, including when a pending turn completes on resume. The result carries the replacement handle, and the old tab closes. A second links-only response retains its label, sources and readable handle. An explicit next question starts a fresh search. Paired calls preserve both responses, and a cited generated answer stays in its original conversation.",
       "tests": [
         "page-loading.test.ts"
       ]
     },
     {
       "id": "SEARCH-NEW-TURN",
-      "contract": "Old answer mutation or appended old sections cannot certify a new response turn",
+      "contract": "Follow-ups accept a new turn root or a new child in the retained panel with the exact visible submitted question and its own new answer. Repeating a question and resuming by handle preserve turn identity. Old answer mutations, split question and answer, and hidden or wrong questions cannot certify a follow-up in the retained panel.",
       "tests": [
         "page-loading.test.ts"
       ]
@@ -41,7 +48,7 @@
     },
     {
       "id": "SEARCH-TURN-SOURCES",
-      "contract": "Each verified answer uses only its own source controls and owned citation panel",
+      "contract": "Each verified answer uses its own source controls and citation panel. Repeated URLs and markers across sections agree with the numbered source list even when the panel changes the order.",
       "tests": [
         "page-loading.test.ts"
       ]

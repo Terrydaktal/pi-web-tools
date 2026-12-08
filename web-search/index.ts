@@ -67,13 +67,15 @@ export default function registerWebSearch(pi: ExtensionAPI) {
     name: "google_ai_search",
     label: "Google AI Search",
     description:
-      "Search Google AI mode and return its answer and turn-specific sources. query starts a new Google conversation. The returned conversationId belongs to this Pi chat and can be used for later follow-ups, pending resumption, or explicit closure. Completed conversations remain available for 30 minutes of inactivity, subject to the 32-conversation limit.",
+      "Search Google AI mode. A completed turn returns a generated answer or web results only. query starts a new Google conversation. The returned conversationId belongs to this Pi chat and can be used for later follow-ups, pending resumption, or explicit closure. Completed conversations remain available for 30 minutes of inactivity, subject to the 32-conversation limit.",
     promptSnippet: "Search Google AI mode and return the response",
     promptGuidelines: [
       "Use google_ai_search when you need current web information, facts, news, or research that Google AI mode can answer.",
       "Write rich, directive queries (e.g. 'find insider comments, leaks, and prediction-market data that hint at X') — AI mode responds better to them than to bare questions.",
-      "To continue an earlier search, pass its returned conversationId and followUp, without query. query always starts a new conversation; query plus followUp asks two questions within that new call.",
-      "The response includes a Sources section with URLs you can pass to fetch_webpage or extract_webpage_snippets to read the original pages.",
+      "Use query to start a search. To ask a second question in the same call, add followUp. To ask later, pass the latest conversationId and followUp. After a generated answer, followUp normally continues in the same tab.",
+      "When Google returns only web results, the tool closes that conversation and retries the question verbatim once in a fresh tab. A freshConversation result means the previous Google conversation history was unavailable to the new tab. Use the returned conversationId.",
+      "If the retry also returns only web results, resultKind is links_only. Read relevant URLs with fetch_webpage or extract_webpage_snippets before using the pages as evidence. You can retrieve or close that result by handle. A followUp on it starts a fresh tab with exactly the text you supply, so include any context the question needs.",
+      "Generated answers can also include a Sources section with links to the original pages.",
       "If status is pending, resume with conversationId alone. Do not repeat query or resubmit followUp, and do not present partial text as complete.",
       "Missing, expired, closed, busy, or foreign conversation handles are explicit errors. Do not conceal lost continuity by starting another search. Close an unused conversation with conversationId and closeConversation:true.",
     ],
@@ -82,7 +84,7 @@ export default function registerWebSearch(pi: ExtensionAPI) {
       followUp: Type.Optional(
         Type.String({
           description:
-            "New question in the conversationId conversation, up to 4096 UTF-8 bytes. With query instead, asks a second question after that new search.",
+            "Second or later question, up to 4096 UTF-8 bytes. Supply query for a paired search or conversationId to ask later. Include needed context after a links_only result because the question opens in a fresh tab.",
         })
       ),
       conversationId: Type.Optional(Type.String({ description: "Opaque conversationId returned by this tool in this Pi chat; never guess a handle." })),
@@ -126,8 +128,12 @@ export default function registerWebSearch(pi: ExtensionAPI) {
         output += ` (${formatSize(truncation.outputBytes)} of ${formatSize(truncation.totalBytes)}).`;
         output += ` Full response saved to: ${tempFile}]`;
       }
-      output += `\n\n[Google AI search ${result.status}; conversationId: ${result.conversationId}` +
+      const outcome = result.resultKind === "links_only" ? "Web results only" : `Google AI search ${result.status}`;
+      output += `\n\n[${outcome}; conversationId: ${result.conversationId}` +
         `${result.turnId ? `; turnId: ${result.turnId}` : ""}]`;
+      if (result.freshConversation) {
+        output += "\n[Google returned only web results and the tool opened a fresh conversation. Turns from the replaced tab are unavailable here. Use the conversationId above.]";
+      }
 
       return {
         content: [{ type: "text", text: output }],
@@ -139,6 +145,8 @@ export default function registerWebSearch(pi: ExtensionAPI) {
           newTurnVerified: result.newTurnVerified,
           cleanupConfirmed: result.cleanupConfirmed,
           status: result.status,
+          resultKind: result.resultKind,
+          freshConversation: result.freshConversation,
           tabId: result.tabId,
           pageUrl: result.pageUrl,
           browserSession: result.browserSession,

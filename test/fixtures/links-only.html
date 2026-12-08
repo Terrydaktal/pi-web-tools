@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Search result fixture</title>
+<header>
+  <form role="search" action="/fresh-search">
+    <textarea aria-label="Ask anything" placeholder="Ask anything"></textarea>
+    <button aria-label="Send">Search</button>
+  </form>
+</header>
+<main role="main">
+  <section data-xid="aim-mars-turn-root">
+    <div data-xid="VpUvz">
+      <div>10 sites</div>
+      <p>Here are top web results for exploring this topic:</p>
+      <div id="cards"></div>
+    </div>
+    <ul class="bTFeG"></ul>
+  </section>
+  <div data-xid="aim-mars-input-plate">
+    <textarea aria-label="Ask anything" placeholder="Ask anything"></textarea>
+    <button aria-label="Send">Send</button>
+  </div>
+</main>
+<aside>
+  <textarea aria-label="Ask anything" placeholder="Ask anything"></textarea>
+  <button aria-label="Send">Ask</button>
+</aside>
+<script>
+  const plate = document.querySelector('[data-xid="aim-mars-input-plate"]');
+  const query = new URLSearchParams(location.search).get('q');
+  plate.hidden = query.startsWith('unavailable-');
+  const input = plate.querySelector('textarea');
+  const textSend = plate.querySelector('button');
+  window.otherDispatches = [];
+  plate.addEventListener('keydown', event => {
+    if (event.key === 'Enter') window.otherDispatches.push('Enter');
+  });
+  if (['unavailable-plate', 'ambiguous-plate', 'disabled-text-plate'].includes(query)) input.value = 'Saved local draft.';
+  if (query === 'input-plate-controls' || query === 'disabled-text-plate') {
+    textSend.dataset.xid = 'input-plate-send-button';
+    textSend.disabled = true;
+    if (query === 'disabled-text-plate') textSend.dataset.blocked = 'true';
+    const voiceSend = textSend.cloneNode(true);
+    voiceSend.dataset.xid = 'input-plate-voice-send-button';
+    voiceSend.textContent = 'Voice';
+    voiceSend.onclick = () => window.otherDispatches.push('voice');
+    plate.append(voiceSend);
+    input.addEventListener('input', () => {
+      voiceSend.disabled = false;
+      if (!textSend.dataset.blocked) setTimeout(() => { textSend.disabled = false; }, 80);
+    });
+  }
+  if (query === 'ambiguous-plate') {
+    const extra = document.createElement('button');
+    extra.id = 'extra-send';
+    extra.setAttribute('aria-label', 'Send message');
+    extra.textContent = 'Send message';
+    extra.hidden = true;
+    plate.append(extra);
+    input.addEventListener('input', () => { extra.hidden = input.value === 'Saved local draft.'; });
+  }
+  const cards = document.querySelector('#cards');
+  const sources = document.querySelector('ul');
+  for (let i = 1; i <= 10; i++) {
+    const url = 'https://publisher' + i + '.example/';
+    cards.insertAdjacentHTML('beforeend', '<div>Publisher ' + i + ' · ' + url + '</div><p>Example snippet number ' + i + '.</p>');
+    sources.insertAdjacentHTML('beforeend', '<li><a href="' + url + '">Source title ' + i + '</a></li>');
+  }
+  if (!query.startsWith('links-only')) {
+    document.querySelector('[data-xid="VpUvz"]').textContent = 'Initial generated answer.';
+    sources.replaceChildren();
+  }
+  window.submittedQuestions = [];
+  window.unrelatedEvents = [];
+  for (const area of document.querySelectorAll('header, aside')) {
+    for (const event of ['focusin', 'input', 'change', 'keydown', 'click', 'submit']) {
+      area.addEventListener(event, e => {
+        window.unrelatedEvents.push(area.tagName + ' ' + e.type);
+        if (e.type === 'submit') e.preventDefault();
+      });
+    }
+  }
+  textSend.onclick = () => {
+    const question = plate.querySelector('textarea').value;
+    window.submittedQuestions.push(question);
+    const turn = document.createElement('section');
+    turn.dataset.xid = 'aim-mars-turn-root';
+    const body = document.createElement('div');
+    body.dataset.xid = 'VpUvz';
+    body.textContent = 'Synthesized response to ' + question;
+    turn.append(body);
+    plate.before(turn);
+  };
+</script>

@@ -66,30 +66,50 @@ revisions. See [the history record](docs/HISTORY.md) and
    `[object Object]` rendering bugs removed) and converts it to Markdown.
 6. Turns inline citation links into `[n]` markers and appends a
    `### Sources` section (parsed from the "View related links" panel when
-   available, otherwise from the citation buttons). Source URLs are resolved
+   available, otherwise from the citation buttons). A cited URL keeps its number
+   across sections of the answer, including repeated references. Source URLs are resolved
    from Google `/goto` redirects to their real destinations, so they can be
    passed straight to `fetch_webpage`.
 7. Returns the Markdown to the model (truncated to 50 KB / 2000 lines if
    larger, with the full text saved to a temp file).
 
+When Google returns only web results and publisher snippets, the tool closes
+that Google conversation and retries the same question verbatim once in a fresh
+tab. This applies to initial questions and follow-ups. The new tab starts with
+only the question text. Pi flags this change in the result text and sets
+`freshConversation: true` in the details, including when the retry is pending.
+
+If the retry also produces only links, the tool returns **Web results only**.
+Open a result URL with `fetch_webpage` or `extract_webpage_snippets` to
+read the source. For a completed turn, Pi details include `status: "complete"`
+and `resultKind: "answer"` or `"links_only"`. In a paired search, `resultKind`
+describes the latest turn.
+
 Every Pi `google_ai_search` result includes a **`conversationId`** in its text
-and details. Completed conversations retain their browser tab for later questions. Handles
-belong to the Pi session that created them; another chat cannot continue them.
+and details. Use the latest returned handle. It belongs to the Pi session that
+created it.
 
 | Arguments | Operation |
 | --- | --- |
 | `query` | Start a new Google conversation |
 | `query`, `followUp` | Start a new conversation and ask a second question within this call |
-| `conversationId`, `followUp` | Ask a new question in that earlier conversation |
+| `conversationId`, `followUp` | Continue after a generated answer, or send the follow-up verbatim to a fresh tab after **Web results only** |
 | `conversationId` | Resume its pending answer, or retrieve its latest completed answer |
 | `conversationId`, `closeConversation: true` | Close that conversation |
 
-Do not repeat `query` to resume: it starts a new conversation. Pending results
-label partial text as incomplete; resume using the returned handle alone, without
-resubmitting the follow-up. Missing, expired, closed and foreign handles produce
-explicit errors. The tool never replaces a lost conversation with a fresh search.
-Concurrent operations on one handle are rejected; different chats never share
-pending searches by query text.
+After **Web results only**, the handle still lets you retrieve the links or
+close the conversation. Include any context a new follow-up needs in its text,
+such as the URL of the result you want to ask about.
+
+If the tool cannot submit a follow-up, a `FOLLOWUP_COMPOSER_UNAVAILABLE` error
+includes the retained conversation ID. Use that ID alone to read the previous
+result, or pass it with `followUp` to try the question again.
+
+To resume a pending result, pass the `conversationId` from that result alone.
+Partial text is labeled incomplete. Sending `query` starts a new search.
+Missing, expired, closed and foreign handles produce explicit errors.
+Concurrent operations on one handle are rejected. Each chat owns its pending
+searches, even when another chat submits the same query.
 
 Conversations expire after 30 minutes of inactivity. The engine holds at most 32
 conversations, including pending and active calls. Capacity eviction closes only
@@ -101,7 +121,7 @@ tool or a long-running engine/API client for later follow-ups. Normal Pi quit or
 reload closes that session's local conversations; remote VM conversations remain
 subject to the service's retention limit and restart lifetime.
 
-Follow-up submission selects a visible, explicitly identified conversation
+A follow-up within an existing tab selects a visible, explicitly identified conversation
 composer and its own submit control. Completion requires a new visible response
 turn after the previous turn, not a mutation of the previous answer. Extraction
 uses that same turn and excludes hidden descendants. Each response's citations

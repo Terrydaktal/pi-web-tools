@@ -10,6 +10,14 @@ export interface PageSnapshot {
   turnId?: string;
   turnIds?: string[];
   turnCount?: number;
+  turnRootId?: string;
+  /** Direct children, answer sections and headings present before a submission, including hidden ones. */
+  panelIds?: string[];
+  answerIds?: string[];
+  headingIds?: string[];
+  /** Present when Google places the logical turn in a panel inside a shared turn root. */
+  responseScopeId?: string;
+  responseAnswerIds?: string[];
   busy: boolean;
   busyText: string;
   issue: { kind: string; detail: string; code?: string } | null;
@@ -34,8 +42,10 @@ export class PageWaitTimeout extends Error {
   }
 }
 
+type TurnBaseline = Pick<PageSnapshot, 'turnRootId' | 'panelIds' | 'answerIds' | 'headingIds'>;
+
 /** This function is serialized into Chrome; keep it independent of Node helpers. */
-function inspectDocument(selectors: string[]): PageSnapshot {
+function inspectDocument(selectors: string[], previous?: TurnBaseline, followUp?: string): PageSnapshot {
   const visible = (el: Element) => {
     if (!el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"]')) return false;
     for (let node: Element | null = el; node; node = node.parentElement) {
@@ -46,9 +56,11 @@ function inspectDocument(selectors: string[]): PageSnapshot {
   };
   const textOf = (el: Element | null) => ((el as HTMLElement)?.innerText || '').trim();
   const normalize = (text: string) => text.replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+  let sections: Element[] = [];
   let answers: Element[] = [];
   for (const selector of selectors) {
-    answers = Array.from(document.querySelectorAll(selector)).filter(visible);
+    sections = Array.from(document.querySelectorAll(selector));
+    answers = sections.filter(visible);
     if (answers.length) break;
   }
   const turnRoots = Array.from(document.querySelectorAll('[data-xid="aim-mars-turn-root"]')).filter(visible);
@@ -62,8 +74,42 @@ function inspectDocument(selectors: string[]): PageSnapshot {
   const answer = answers.at(-1) || null;
   const turn = answer?.closest('[data-xid="aim-mars-turn-root"]') ||
     turnRoots.at(-1);
+  const turnRootId = turn ? identity(turn) : undefined;
+  const inTurn = (el: Element) => el.closest('[data-xid="aim-mars-turn-root"]') === turn;
+  const turnSections = sections.filter(inTurn);
+  let turnAnswers = answers.filter(inTurn);
+  const panels = turn && selectors.length ? Array.from(turn.children) : [];
+  const headings = turn && selectors.length ? Array.from(turn.querySelectorAll('[role="heading"]')).filter(inTurn) : [];
+  let responseScope: Element | undefined;
+  if (followUp && previous && turn && turn === turnRoots.at(-1) && turnRootId === previous.turnRootId &&
+      previous.panelIds && previous.answerIds && previous.headingIds) {
+    // Google may append a question and answer together inside an existing root.
+    // All three elements must be new, and the submitted question must precede
+    // the answer in its own panel. A heading inside an answer is just prose.
+    const oldPanels = new Set(previous.panelIds);
+    const oldSections = new Set(previous.answerIds);
+    const oldHeadings = new Set(previous.headingIds);
+    const normalized = (text: string) => text.replace(/\s+/g, ' ').trim();
+    const question = normalized(followUp);
+    const echoes = headings.filter(heading => !oldHeadings.has(identity(heading)) && visible(heading) &&
+      normalized(textOf(heading)) === question && !turnSections.some(section => section.contains(heading)));
+    const candidates = panels.filter(panel => !oldPanels.has(identity(panel)) && echoes.some(heading => panel.contains(heading)));
+    if (candidates.length === 1) {
+      const panel = candidates[0];
+      const matches = echoes.filter(heading => panel.contains(heading));
+      const newAnswers = turnAnswers.filter(section => panel.contains(section));
+      const follows = (before: Element, after: Element) => !before.contains(after) &&
+        Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (matches.length === 1 && answer && newAnswers.includes(answer) &&
+          newAnswers.every(section => !oldSections.has(identity(section)) && follows(matches[0], section)) &&
+          turnAnswers.some(section => oldSections.has(identity(section)) && follows(section, panel))) {
+        responseScope = panel;
+        turnAnswers = newAnswers;
+      }
+    }
+  }
   const main = document.querySelector('main, [role="main"], article') || document.body;
-  const scope = selectors.length ? (turn || main) : main;
+  const scope = selectors.length ? (responseScope || turn || main) : main;
   const controls = Array.from(document.querySelectorAll('button, [role="button"]')).filter(visible);
   const stop = selectors.length && controls.some(el =>
     /^(stop|stop (generating|generation|response|responding|answer|answering|thinking|searching))\b/i.test(
@@ -107,7 +153,7 @@ function inspectDocument(selectors: string[]): PageSnapshot {
       '[role="alert"], .error, .error-message, .errorText, [data-test-id*="error"], [data-testid*="error"]'
     )).filter(visible).filter(el => {
       const owner = el.closest('[data-xid="aim-mars-turn-root"]');
-      return !owner || owner === latestTurn;
+      return !owner || (owner === latestTurn && (!responseScope || responseScope.contains(el) || el === latestTurn));
     });
     for (const el of errorNodes) {
       const detail = textOf(el);
@@ -121,7 +167,7 @@ function inspectDocument(selectors: string[]): PageSnapshot {
     // initial response container, without an alert role or error class.
     // Match that exact visible state in the newest turn, never answer prose,
     // the echoed query, or an error left behind in an earlier turn.
-    const initialResponse = latestTurn?.querySelector('#aim-chrome-initial-inline-async-container');
+    const initialResponse = (responseScope || latestTurn)?.querySelector('#aim-chrome-initial-inline-async-container');
     if (initialResponse && visible(initialResponse)) {
       const detail = textOf(initialResponse);
       if (/^something went wrong and (?:an? ai response|the content) wasn't generated\.?$/i.test(normalize(detail))) {
@@ -133,20 +179,30 @@ function inspectDocument(selectors: string[]): PageSnapshot {
     url: location.href,
     readyState: document.readyState,
     hasBody: Boolean(document.body),
-    text: selectors.length ? answers.filter(el => el.closest('[data-xid="aim-mars-turn-root"]') === turn).map(textOf).join('\n\n').trim() : textOf(document.body),
-    turnId: turn ? identity(turn) : undefined,
+    text: selectors.length ? turnAnswers.map(textOf).join('\n\n').trim() : textOf(document.body),
+    turnId: responseScope ? identity(responseScope) : turnRootId,
     turnIds,
     turnCount: turnRoots.length,
+    turnRootId,
+    panelIds: panels.map(identity),
+    answerIds: turnSections.map(identity),
+    headingIds: headings.map(identity),
+    responseScopeId: responseScope ? identity(responseScope) : undefined,
+    responseAnswerIds: responseScope ? turnAnswers.map(identity) : undefined,
     answerCount: answers.length,
-    busy: Boolean(stop || busyNodes.length || placeholder),
+    busy: Boolean(stop || busyNodes.length || placeholder || (responseScope && turn?.getAttribute('aria-busy') === 'true')),
     busyText: busyNodes.map(labelOf).filter(Boolean).join(' ').slice(0, 300) || (placeholder ? mainText : ''),
     issue,
   };
 }
 
-/** A changed old answer or extra section in the same turn is never a follow-up. */
-export function isNewResponseTurn(snapshot: Pick<PageSnapshot, 'turnId' | 'turnIds' | 'turnCount'>,
-  previous: Pick<PageSnapshot, 'turnId' | 'turnIds' | 'turnCount'>): boolean {
+type TurnIdentity = TurnBaseline & Pick<PageSnapshot, 'turnId' | 'turnIds' | 'turnCount' | 'responseScopeId'>;
+
+export function isNewResponseTurn(snapshot: TurnIdentity, previous: TurnIdentity): boolean {
+  if (snapshot.responseScopeId) {
+    return snapshot.responseScopeId === snapshot.turnId && snapshot.turnRootId === previous.turnRootId &&
+      Boolean(previous.panelIds && !previous.panelIds.includes(snapshot.responseScopeId));
+  }
   const oldIds = previous.turnIds || (previous.turnId ? [previous.turnId] : []);
   const newIds = snapshot.turnIds || [];
   return Boolean(snapshot.turnId && oldIds.length && !oldIds.includes(snapshot.turnId) &&
@@ -254,9 +310,10 @@ export class PageMonitor {
     this.requests.clear();
   }
 
-  async snapshot(selectors: string[], timeoutMs: number, signal?: AbortSignal): Promise<PageSnapshot> {
+  async snapshot(selectors: string[], timeoutMs: number, signal?: AbortSignal,
+    previous?: TurnBaseline, expectedFollowUp?: string): Promise<PageSnapshot> {
     const result: any = await bounded(this.client.Runtime.evaluate({
-      expression: `(${inspectDocument})(${JSON.stringify(selectors)})`,
+      expression: `(${inspectDocument})(...${JSON.stringify([selectors, previous, expectedFollowUp])})`,
       returnByValue: true,
     }), timeoutMs, signal);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
@@ -301,7 +358,8 @@ export interface ContentWaitOptions {
   stableMs: number;
   pollIntervalMs: number;
   minAnswerLength?: number;
-  previousAnswer?: { text: string; answerCount: number; turnId?: string; turnIds?: string[]; turnCount?: number };
+  previousAnswer?: TurnIdentity & Pick<PageSnapshot, 'text' | 'answerCount'>;
+  expectedFollowUp?: string;
   signal?: AbortSignal;
   onProgress?: (phase: string, detail?: string) => void;
 }
@@ -310,12 +368,16 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
   const started = Date.now();
   const selectors = options.selectors || [];
   const isAnswer = selectors.length > 0;
+  const previous = options.previousAnswer;
+  const baseline = previous && { turnRootId: previous.turnRootId, panelIds: previous.panelIds,
+    answerIds: previous.answerIds, headingIds: previous.headingIds };
   const hardLimit = options.maxWaitMs ?? options.timeoutMs;
   let lastChangeAt = started;
   let lastProgressAt = started;
   let lastReportAt = started;
   let lastText = '';
   let lastReadinessText = '';
+  let lastTurnId: string | undefined;
   let lastBusyText = '';
   let issueKey = '';
   let issueSince = started;
@@ -323,7 +385,8 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
   while (Date.now() - started < hardLimit) {
     options.signal?.throwIfAborted();
     try {
-      snapshot = await monitor.snapshot(selectors, Math.min(10000, hardLimit - (Date.now() - started)), options.signal);
+      snapshot = await monitor.snapshot(selectors, Math.min(10000, hardLimit - (Date.now() - started)),
+        options.signal, baseline, options.expectedFollowUp);
     } catch (error) {
       if (isNavigationRace(error)) {
         await delay(options.pollIntervalMs, undefined, { signal: options.signal });
@@ -333,7 +396,6 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
       throw error;
     }
     const now = Date.now();
-    const previous = options.previousAnswer;
     const isNewAnswer = !previous || isNewResponseTurn(snapshot, previous);
     const text = isNewAnswer ? snapshot.text : '';
     const changed = text !== lastText;
@@ -346,8 +408,9 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
     // new words/rows still restart the wait, and snapshots/HTML keep real values.
     // AI answers must settle exactly, including answers consisting of numbers.
     const readinessText = isAnswer ? text : text.replace(/\d+/g, '#');
-    if (readinessText !== lastReadinessText) {
+    if (readinessText !== lastReadinessText || (isAnswer && snapshot.turnId !== lastTurnId)) {
       lastReadinessText = readinessText;
+      lastTurnId = snapshot.turnId;
       lastChangeAt = now;
     }
     if (snapshot.busyText !== lastBusyText) {
@@ -367,12 +430,14 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
       throw new PageIssueError(snapshot);
     }
     const quiet = monitor.pendingRequests === 0 && now - monitor.lastNetworkChangeAt >= Math.min(500, options.stableMs);
-    const hasContent = !isAnswer || text.length >= (options.minAnswerLength ?? 1);
+    const hasContent = !isAnswer || (isNewAnswer && text.length >= (options.minAnswerLength ?? 1));
     if (snapshot.hasBody && snapshot.readyState !== 'loading' && hasContent && !snapshot.busy && !issue && quiet && now - lastChangeAt >= options.stableMs) {
       return snapshot;
     }
     if (now - lastReportAt >= 10000) {
-      options.onProgress?.(isAnswer ? 'Waiting for AI mode to finish' : 'Waiting for page content',
+      options.onProgress?.(!isNewAnswer ? 'Waiting for a new Google response turn' :
+        isAnswer ? 'Waiting for AI mode to finish' : 'Waiting for page content',
+        (!isNewAnswer ? `${snapshot.answerCount} visible answer sections; ` : '') +
         `${text.length} chars; ${monitor.pendingRequests} content requests pending${snapshot.busy ? '; generation/loading indicator visible' : ''}` +
         (monitor.pendingRequests ? `; ${monitor.pendingSummary}` : ''));
       lastReportAt = now;

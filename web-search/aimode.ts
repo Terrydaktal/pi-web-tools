@@ -14,6 +14,7 @@ import CDP from 'chrome-remote-interface';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PageIssueError, PageMonitor, PageWaitTimeout, waitForContent, bounded, isNewResponseTurn, type PageSnapshot } from './page-loading.ts';
+import { isLinksOnlyResponse } from './search-results.ts';
 import {
   buildTurndown,
   normalizeMarkdownOutput,
@@ -76,6 +77,8 @@ export interface AimodeOptions {
 export interface AimodeResult {
   /** Pending results are incomplete, with the existing tab retained for resumption. */
   status: 'complete' | 'pending' | 'closed';
+  /** Content of the latest completed turn. */
+  resultKind?: 'answer' | 'links_only';
   conversationId: string;
   turnId?: string;
   previousTurnId?: string;
@@ -85,13 +88,11 @@ export interface AimodeResult {
   pageUrl?: string;
   /** A temporary session is signed out and isolated from the regular profile. */
   browserSession?: 'temporary';
+  /** This turn was routed to a fresh Google conversation after a links-only response. */
+  freshConversation?: boolean;
   /** Full AI mode response as Markdown (with Sources section when available). */
   markdown: string;
-  /**
-   * The follow-up response body as Markdown (without the Sources section),
-   * present only when a followUp was provided. The combined `markdown` already
-   * includes it; this is exposed for tool details.
-   */
+  /** The follow-up turn's Markdown including its own sources, when available. */
   followUpMarkdown?: string;
   /** Number of cited sources appended. */
   sources: number;
@@ -282,7 +283,7 @@ function buildSourcesMarkdown(resolved: any[]): string {
  */
 /** Serialized browser helper: require a conversation composer, never the page's search form. */
 export async function submitFollowUp(Runtime: any, followUp: string): Promise<boolean> {
-  return evalInPage(Runtime, (text: string) => {
+  return evalInPage(Runtime, async (text: string) => {
     const visible = (el: Element) => {
       if (!el.getClientRects().length || el.closest('[hidden],[aria-hidden="true"]')) return false;
       for (let node: Element | null = el; node; node = node.parentElement) {
@@ -294,49 +295,76 @@ export async function submitFollowUp(Runtime: any, followUp: string): Promise<bo
     const turns = Array.from(document.querySelectorAll('[data-xid="aim-mars-turn-root"]')).filter(visible);
     const latest = turns.at(-1);
     if (!latest) return false;
-    const candidates = Array.from(document.querySelectorAll('textarea,input,[role="textbox"],[contenteditable="true"]'))
-      .filter(el => visible(el) && !(el as HTMLInputElement).disabled && el.getAttribute('aria-disabled') !== 'true');
+    const editable = 'textarea,input:not([type]),input[type="text"],input[type="search"],[role="textbox"],[contenteditable="true"]';
+    const candidates = Array.from(document.querySelectorAll(editable))
+      .filter(el => visible(el) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly &&
+        el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('aria-readonly') !== 'true');
     const scored = candidates.map(el => {
       const label = [el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('data-placeholder')].join(' ');
       const form = el.closest('form');
       const searchForm = el.closest('[role="search"],header') || form?.getAttribute('action')?.match(/\/search(?:[?#]|$)/);
-      if (searchForm || /^(search|search google|new search|ask anything)(?:\s|$)/i.test(label.trim())) return { el, score: -1 };
-      const explicit = /follow[ -]?up|ask a follow|ask another|continue (the|this) conversation/i.test(label);
+      const panel = el.closest('[data-xid="aim-mars-input-plate"]');
       const owner = el.closest('[data-xid="aim-mars-turn-root"]');
+      if (searchForm || (owner && owner !== latest) || /^(search|new search)(?:\s|$)/i.test(label.trim()) ||
+          (!panel && /^ask anything(?:\s|$)/i.test(label.trim()))) return { el, score: -1 };
+      const explicit = /follow[ -]?up|ask a follow|ask another|continue (the|this) conversation/i.test(label);
       const after = Boolean(latest.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
       // Positional fallback is allowed only when it leaves exactly one non-search composer.
-      return { el, score: explicit ? 3 : owner === latest ? 2 : after ? 1 : -1 };
+      return { el, score: panel ? 4 : explicit ? 3 : owner === latest ? 2 : after ? 1 : -1 };
     }).filter(candidate => candidate.score > 0);
     const best = Math.max(0, ...scored.map(candidate => candidate.score));
     const matches = scored.filter(candidate => candidate.score === best);
     if (matches.length !== 1) return false;
     const input: any = matches[0].el;
+    const panel = input.closest('[data-xid="aim-mars-input-plate"]');
+    const boundary = panel || input.closest('form,[data-testid*="composer"],[data-test-id*="composer"],[data-xid*="composer"]');
+    const enabled = (button: HTMLElement) => visible(button) && !button.matches(':disabled,[aria-disabled="true"]');
+    const isSend = (button: HTMLElement) => enabled(button) && !button.matches('[data-xid="input-plate-voice-send-button"]') &&
+      /^(send|submit|ask)(?:\s|$)/i.test(button.getAttribute('aria-label') || button.textContent || (button as HTMLInputElement).value || '');
+    const sendButtons = () => {
+      const buttons = 'button,[role="button"],input[type="submit"]';
+      for (let scope = input.parentElement; scope && scope !== document.body && scope !== document.documentElement; scope = scope.parentElement) {
+        if (candidates.some(other => other !== input && scope.contains(other))) break;
+        const sends = Array.from(scope.querySelectorAll(buttons) as NodeListOf<HTMLElement>).filter(isSend);
+        if (sends.length || scope === boundary) return sends;
+      }
+      const sibling = input.nextElementSibling;
+      if (!boundary && sibling?.matches(buttons) && isSend(sibling)) return [sibling];
+      return [];
+    };
+    const textSendSelector = 'button[data-xid="input-plate-send-button"]';
+    const hasTextSend = panel?.querySelector(textSendSelector);
+    if (!hasTextSend && sendButtons().length > 1) return false;
+    const nativeField = input.tagName === 'TEXTAREA' || input.tagName === 'INPUT';
+    const previousDraft = nativeField ? input.value : input.textContent;
+    const writeDraft = (value: string) => {
+      if (nativeField) {
+        const prototype = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(input, value);
+      } else {
+        input.textContent = value;
+      }
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
     input.focus();
-    if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
-      const descriptor = Object.getOwnPropertyDescriptor(input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value');
-      descriptor?.set?.call(input, text);
-    } else {
-      input.textContent = text;
+    writeDraft(text);
+    // Google's text and voice buttons both say "Send". Wait for the text
+    // button to enable after input, including when the panel replaces it.
+    if (hasTextSend || panel?.querySelector(textSendSelector)) {
+      const deadline = performance.now() + 1500;
+      while (input.isConnected && performance.now() < deadline) {
+        const buttons = Array.from(panel.querySelectorAll(textSendSelector) as NodeListOf<HTMLButtonElement>).filter(enabled);
+        if (buttons.length === 1) { buttons[0].click(); return true; }
+        if (buttons.length > 1) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (input.isConnected) writeDraft(previousDraft);
+      return false;
     }
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    // Sending must be scoped to the selected composer, not a global Send/Ask button.
-    let scope: Element | null = input.closest('form,[data-testid*="composer"],[data-test-id*="composer"],[data-xid*="input"],[data-xid*="composer"]') || input.parentElement;
-    let send: Element | undefined;
-    while (scope && scope !== document.body && scope !== document.documentElement) {
-      if (scope.querySelectorAll('textarea,input,[role="textbox"],[contenteditable="true"]').length > 1) break;
-      const sends = Array.from(scope.querySelectorAll('button,[role="button"],input[type="submit"]')).filter(el =>
-        visible(el) && !(el as HTMLButtonElement).disabled && el.getAttribute('aria-disabled') !== 'true' &&
-        /^(send|submit|ask|ask follow[ -]?up|send message)(?:\s|$)/i.test(el.getAttribute('aria-label') || el.textContent || '')
-      );
-      if (sends.length > 1) return false;
-      if (sends.length === 1) { send = sends[0]; break; }
-      scope = scope.parentElement;
-    }
-    if (!send && input.nextElementSibling && visible(input.nextElementSibling) &&
-      /^(send|submit|ask)(?:\s|$)/i.test(input.nextElementSibling.getAttribute('aria-label') || input.nextElementSibling.textContent || '') &&
-      ['BUTTON'].includes(input.nextElementSibling.tagName)) send = input.nextElementSibling;
-    if (send) (send as HTMLElement).click();
+    const sends = sendButtons();
+    if (sends.length > 1) { writeDraft(previousDraft); return false; }
+    if (sends.length === 1) sends[0].click();
     else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
     return true;
   }, followUp);
@@ -353,10 +381,14 @@ export async function submitFollowUp(Runtime: any, followUp: string): Promise<bo
  * whitespace). Returns the processed innerHTML of the last response element
  * (or the largest fallback container).
  */
-export async function extractResponseHtml(Runtime: any, answerSelectors: string[], turnId?: string): Promise<string> {
+export async function extractResponseHtml(Runtime: any, answerSelectors: string[], turnId?: string, answerIds?: string[]): Promise<string> {
+  return (await extractResponse(Runtime, answerSelectors, turnId, answerIds))?.html ?? '';
+}
+
+async function extractResponse(Runtime: any, answerSelectors: string[], turnId?: string, answerIds?: string[]): Promise<{ html: string; citationUrls: string[] } | null> {
   return evalInPage(
     Runtime,
-    (selectors: string[], separatorToken: string, expectedTurnId?: string) => {
+    (selectors: string[], separatorToken: string, expectedTurnId?: string, expectedAnswers?: string[]) => {
       const visible = (el: Element) => {
         if (!el.getClientRects().length || el.closest('[hidden],[aria-hidden="true"]')) return false;
         for (let node: Element | null = el; node; node = node.parentElement) {
@@ -376,13 +408,20 @@ export async function extractResponseHtml(Runtime: any, answerSelectors: string[
       };
       const els = findAll();
       // Unknown Google markup is unsupported; extracting body/main could return old turns or UI.
-      if (els.length === 0) return '';
+      if (els.length === 0) return null;
 
       // A follow-up must contain only its own turn, including all answer sections.
       const lastTurn = els[els.length - 1].closest('[data-xid="aim-mars-turn-root"]');
-      if (!lastTurn || (expectedTurnId && (globalThis as any).__piAimodeTurnIdentity?.nodes.get(lastTurn) !== expectedTurnId)) return '';
-      const current = lastTurn ? els.filter(el => el.closest('[data-xid="aim-mars-turn-root"]') === lastTurn) : els.slice(-1);
-      return current
+      if (!lastTurn) return null;
+      const nodes = (globalThis as any).__piAimodeTurnIdentity?.nodes;
+      const scope = !expectedTurnId || nodes?.get(lastTurn) === expectedTurnId ? lastTurn
+        : Array.from(lastTurn.children).find(panel => nodes?.get(panel) === expectedTurnId);
+      if (!scope) return null;
+      const current = els.filter(el => scope.contains(el) && el.closest('[data-xid="aim-mars-turn-root"]') === lastTurn);
+      if (expectedAnswers && (current.length !== expectedAnswers.length ||
+          current.some((el, index) => nodes?.get(el) !== expectedAnswers[index]))) return null;
+      const citations = new Map<string, number>();
+      const html = current
         .map((el) => {
           const clone = el.cloneNode(true) as any;
 
@@ -444,26 +483,14 @@ export async function extractResponseHtml(Runtime: any, answerSelectors: string[
             if (node.parentNode) node.parentNode.removeChild(node);
           });
 
-          const citeButtons = Array.from(clone.querySelectorAll('button')).filter((b: any) => {
-            const aria = b.getAttribute('aria-label') || '';
-            return aria.endsWith('Related results');
-          });
-          const emptyGotos = Array.from(clone.querySelectorAll('a[href*="/goto"]')).filter(
+          const emptyGotos = Array.from(clone.querySelectorAll('a[href*="/goto?url="]')).filter(
             (a: any) => !(a.textContent || '').trim()
           );
           emptyGotos.forEach((link: any) => {
-            let container: any = link.parentElement;
-            let idx = -1;
-            while (container && idx < 0) {
-              const btn = Array.from(container.querySelectorAll('button')).find((b: any) => {
-                const aria = b.getAttribute('aria-label') || '';
-                return aria.endsWith('Related results');
-              });
-              if (btn) idx = citeButtons.indexOf(btn);
-              container = container.parentElement;
-            }
-            const marker = idx >= 0 ? `[${idx + 1}]` : '';
-            const textNode = document.createTextNode(marker);
+            const url = link.href;
+            if (!/^https?:/i.test(url)) return;
+            if (!citations.has(url)) citations.set(url, citations.size + 1);
+            const textNode = document.createTextNode(`[${citations.get(url)}]`);
             if (link.parentNode) link.parentNode.replaceChild(textNode, link);
           });
 
@@ -530,10 +557,11 @@ export async function extractResponseHtml(Runtime: any, answerSelectors: string[
           return clone.innerHTML;
         })
         .join(`<br>${separatorToken}<br>`);
+      return { html, citationUrls: Array.from(citations.keys()) };
     },
     answerSelectors,
     TURN_SEPARATOR_TOKEN,
-    turnId
+    turnId, answerIds
   );
 }
 
@@ -541,12 +569,25 @@ export async function extractResponseHtml(Runtime: any, answerSelectors: string[
 // Main entry
 // ---------------------------------------------------------------------------
 
-interface CapturedTurn { markdown: string; snapshot: PageSnapshot; sources: number }
+interface CapturedTurn { markdown: string; snapshot: PageSnapshot; sources: number; resultKind: 'answer' | 'links_only' }
+interface FreshStart {
+  retriedQuestion: boolean;
+  isFollowUp: boolean;
+  pairedFirst?: CapturedTurn;
+}
+interface NextSearch {
+  query: string;
+  followUp?: string;
+  baseUrl?: string;
+  useTemporarySession: boolean;
+  freshStart?: FreshStart;
+}
 interface AimodeSession {
   id: string;
   ownerId: string;
   host: string;
   port: number;
+  query: string;
   url: string;
   client: any;
   target: any;
@@ -559,7 +600,10 @@ interface AimodeSession {
   phase: 'initial' | 'followup';
   queuedFollowUp?: string;
   pairOrigin?: boolean;
+  freshStart?: FreshStart;
   previous?: PageSnapshot;
+  previousTurnId?: string;
+  submittedFollowUp?: string;
   first?: CapturedTurn;
   latest?: CapturedTurn;
   result?: AimodeResult;
@@ -568,8 +612,28 @@ interface AimodeSession {
 
 export class ConversationError extends Error {
   code: string;
-  constructor(code: string, message: string) { super(message); this.name = 'ConversationError'; this.code = code; }
+  conversationId?: string;
+  constructor(code: string, message: string, conversationId?: string) {
+    super(message); this.name = 'ConversationError'; this.code = code; this.conversationId = conversationId;
+  }
 }
+
+function completedResult(session: AimodeSession, turn: CapturedTurn, startTime: number): AimodeResult {
+  const followUp = session.phase === 'followup';
+  const first = followUp ? (session.pairOrigin ? session.first : undefined) : session.freshStart?.pairedFirst;
+  const markdown = first ? `${first.markdown}\n\n---\n\n## Follow-up\n\n${turn.markdown}` : turn.markdown;
+  return {
+    status: 'complete', resultKind: turn.resultKind, conversationId: session.id, tabId: session.target.id,
+    pageUrl: turn.snapshot.url, turnId: turn.snapshot.turnId, previousTurnId: session.previousTurnId,
+    newTurnVerified: followUp ? true : undefined,
+    followUpMarkdown: followUp || session.freshStart?.isFollowUp ? turn.markdown : undefined,
+    freshConversation: session.freshStart ? true : undefined,
+    browserSession: session.temporaryContext ? 'temporary' : undefined,
+    markdown: session.temporaryContext ? 'Response from a temporary, signed-out Google session.\n\n' + markdown : markdown,
+    sources: turn.sources + (first?.sources ?? 0), elapsedMs: Date.now() - startTime,
+  };
+}
+
 const conversations = new Map<string, AimodeSession>();
 let startupReservations = 0;
 const expiredConversations = new Set<string>();
@@ -659,8 +723,10 @@ export async function disposeAimodeConversations(ownerId?: string): Promise<void
 /** Collect only current-turn sources. A global panel is accepted only when the
  * current turn's trigger explicitly owns it, or it newly appeared after clicking. */
 export async function extractTurnSources(Runtime: any, turnId: string, signal?: AbortSignal): Promise<any[]> {
+  // A verified turn can be the whole root or an individual response panel directly inside it.
+  const scopeSelector = '[data-xid="aim-mars-turn-root"], [data-xid="aim-mars-turn-root"] > *';
   signal?.throwIfAborted();
-  const ticket = await evalInPage(Runtime, (id: string) => {
+  const ticket = await evalInPage(Runtime, (id: string, selector: string) => {
     const visible = (el: Element) => {
       if (!el.getClientRects().length || el.closest('[hidden],[aria-hidden="true"]')) return false;
       for (let node: Element | null = el; node; node = node.parentElement) {
@@ -670,7 +736,7 @@ export async function extractTurnSources(Runtime: any, turnId: string, signal?: 
       return true;
     };
     const state = (globalThis as any).__piAimodeTurnIdentity;
-    const turn = Array.from(document.querySelectorAll('[data-xid="aim-mars-turn-root"]')).find(node => state?.nodes.get(node) === id && visible(node));
+    const turn = Array.from(document.querySelectorAll(selector)).find(node => state?.nodes.get(node) === id && visible(node));
     if (!turn) throw new Error('The verified answer turn disappeared before source extraction.');
     const panels = Array.from(document.querySelectorAll('[role="dialog"],ul.bTFeG,ul.EJw9bc'));
     const fingerprint = (el: Element) => JSON.stringify([(el.textContent || '').trim(), Array.from(el.querySelectorAll('a[href]')).map(link => [link.getAttribute('href'), link.textContent])]);
@@ -681,8 +747,8 @@ export async function extractTurnSources(Runtime: any, turnId: string, signal?: 
     const controlled = (trigger?.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean);
     if (trigger) (trigger as HTMLElement).click();
     return { before, beforeDetails, controlled, clicked: Boolean(trigger) };
-  }, turnId);
-  const collect = () => evalInPage(Runtime, (id: string, ticket: any) => {
+  }, turnId, scopeSelector);
+  const collect = () => evalInPage(Runtime, (id: string, selector: string, ticket: any) => {
     const visible = (el: Element) => {
       if (!el.getClientRects().length || el.closest('[hidden],[aria-hidden="true"]')) return false;
       for (let node: Element | null = el; node; node = node.parentElement) {
@@ -692,7 +758,7 @@ export async function extractTurnSources(Runtime: any, turnId: string, signal?: 
       return true;
     };
     const state = (globalThis as any).__piAimodeTurnIdentity;
-    const turn = Array.from(document.querySelectorAll('[data-xid="aim-mars-turn-root"]')).find(node => state?.nodes.get(node) === id && visible(node));
+    const turn = Array.from(document.querySelectorAll(selector)).find(node => state?.nodes.get(node) === id && visible(node));
     if (!turn) throw new Error('The verified answer turn disappeared before source extraction.');
     const scopes: Element[] = [turn];
     const fingerprint = (el: Element) => JSON.stringify([(el.textContent || '').trim(), Array.from(el.querySelectorAll('a[href]')).map(link => [link.getAttribute('href'), link.textContent])]);
@@ -730,7 +796,7 @@ export async function extractTurnSources(Runtime: any, turnId: string, signal?: 
       }
     }
     return results;
-  }, turnId, ticket);
+  }, turnId, scopeSelector, ticket);
   // Source panels may load asynchronously; wait for attributable content without
   // turning an old panel's visibility change into new citation evidence.
   if (!ticket.clicked) { signal?.throwIfAborted(); return collect(); }
@@ -757,10 +823,21 @@ export async function runAimodeQuery(options: AimodeOptions): Promise<AimodeResu
   if (options.conversationId && query) throw new ConversationError('INVALID_SEARCH_REQUEST', 'To continue a conversation supply its handle and followUp, or its handle alone to resume. Do not supply query.');
   if (!options.conversationId && (!query || options.closeConversation)) throw new ConversationError('INVALID_SEARCH_REQUEST', 'A new conversation requires query. Resume, follow-up and close require conversationId.');
   if (options.closeConversation && followUp) throw new ConversationError('INVALID_SEARCH_REQUEST', 'Closing a conversation cannot also submit a follow-up.');
-  return runAimodeQueryAttempt({ ...options, query: query || undefined, followUp: followUp || undefined }, false);
+  const startTime = Date.now();
+  let request = { ...options, query: query || undefined, followUp: followUp || undefined };
+  let useTemporarySession = false;
+  let freshStart: FreshStart | undefined;
+  for (;;) {
+    const outcome = await runAimodeQueryAttempt(request, useTemporarySession, freshStart);
+    if ('status' in outcome) return { ...outcome, elapsedMs: Date.now() - startTime };
+    // The previous attempt releases its tab and capacity before opening the replacement.
+    request = { ...request, conversationId: undefined, query: outcome.query, followUp: outcome.followUp, baseUrl: outcome.baseUrl };
+    useTemporarySession = outcome.useTemporarySession;
+    freshStart = outcome.freshStart;
+  }
 }
 
-async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession: boolean): Promise<AimodeResult> {
+async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession: boolean, freshStart?: FreshStart): Promise<AimodeResult | NextSearch> {
   const startTime = Date.now();
   const progress = (phase: string, detail?: string) => options.onProgress?.(phase, detail);
   options.signal?.throwIfAborted();
@@ -798,10 +875,14 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
       if (session.expiresAt <= Date.now()) { await discardSession(session, true); throw new ConversationError('CONVERSATION_EXPIRED', 'This search conversation expired. Start a new search explicitly.'); }
       session.active = true;
       acquired = true;
+      retained = Boolean(options.followUp && session.result);
       if (session.timer) clearTimeout(session.timer);
       ({ client, target, monitor, temporaryContext } = session);
       const tabs = await bounded(CDP.List({ host, port }), 10000, options.signal);
-      if (!tabs.some((tab: any) => tab.id === target.id)) throw new ConversationError('CONVERSATION_TAB_MISSING', 'The conversation tab was closed. Continuity is lost; start a new search explicitly.');
+      if (!tabs.some((tab: any) => tab.id === target.id)) {
+        retained = false;
+        throw new ConversationError('CONVERSATION_TAB_MISSING', 'The conversation tab was closed. Continuity is lost; start a new search explicitly.');
+      }
       if (options.closeConversation) {
         const cleanupConfirmed = await discardSession(session);
         return { status: 'closed', conversationId: session.id, tabId: target.id, cleanupConfirmed, markdown: cleanupConfirmed ? 'Search conversation closed.' : 'Search conversation released; browser tab closure could not be confirmed.', sources: 0, elapsedMs: Date.now() - startTime };
@@ -809,7 +890,6 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
       if (options.followUp && !session.result) { retained = true; throw new ConversationError('CONVERSATION_BUSY', 'The previous turn is still pending. Resume using conversationId alone before asking another question.'); }
       if (!options.followUp && session.result) { retained = true; return { ...session.result, elapsedMs: Date.now() - startTime }; }
       progress('Resuming existing AI mode tab', target.id);
-      if (options.followUp) { session.previous = session.latest!.snapshot; session.phase = 'followup'; session.pairOrigin = false; session.queuedFollowUp = options.followUp; session.result = undefined; }
     } else {
       const capacity = Math.max(1, Math.min(128, Math.floor(options.maxConversations || 32)));
       // Reserve before any asynchronous browser work, so concurrent starts
@@ -849,7 +929,7 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
       }), 10000, options.signal);
       monitor = new PageMonitor(client);
       const url = buildSearchUrl(options.query!, options.baseUrl || process.env.AI_MODE_URL || 'https://www.google.com/search?udm=50');
-      session = { id: randomUUID(), ownerId: options.ownerId, host, port, url, client, target, monitor,
+      session = { id: randomUUID(), ownerId: options.ownerId, host, port, query: options.query!, url, client, target, monitor, freshStart,
         active: true, ttlMs: Math.min(24 * 60 * 60 * 1000, Math.max(10, positiveTimeout(options.conversationTtlMs, 30 * 60 * 1000))), expiresAt: Infinity,
         phase: 'initial', pairOrigin: Boolean(options.followUp), queuedFollowUp: options.followUp, temporaryContext };
       conversations.set(session.id, session);
@@ -879,69 +959,113 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
     const waitOptions = { selectors: answerSelectors, timeoutMs, maxWaitMs, stableMs, pollIntervalMs,
       minAnswerLength: options.minAnswerLength ?? 1, signal: options.signal, onProgress: progress };
     const capture = async (previous?: PageSnapshot): Promise<CapturedTurn> => {
-      const snapshot = await waitForContent(monitor!, { ...waitOptions, previousAnswer: previous });
-      const html = await extractResponseHtml(Runtime, answerSelectors, snapshot.turnId);
-      if (!html) throw new Error('The verified AI mode turn disappeared or contains no visible extractable answer.');
+      const snapshot = await waitForContent(monitor!, { ...waitOptions, previousAnswer: previous, expectedFollowUp: session?.submittedFollowUp });
+      const response = await extractResponse(Runtime, answerSelectors, snapshot.turnId, snapshot.responseAnswerIds);
+      if (!response?.html) throw new Error('The verified AI mode turn disappeared or contains no visible extractable answer.');
+      const { html, citationUrls } = response;
       let markdown = responseMarkdown(html, '');
+      const resultKind = isLinksOnlyResponse(markdown, html) ? 'links_only' : 'answer';
+      if (resultKind === 'links_only') markdown = 'Web results only. Google returned links without an AI answer.\n\n' + markdown;
       let sources = 0;
       if (includeSources && snapshot.turnId) {
         progress('Extracting sources');
         const raw = await extractTurnSources(Runtime, snapshot.turnId, options.signal);
-        const resolved = await resolveSourceUrls(raw, options.signal);
+        // Inline references keep their numbers even when the related-links panel orders publishers differently.
+        const cited = new Set(citationUrls);
+        const sourcesByUrl = new Map(raw.map(source => [source.url, source]));
+        const ordered = [...Array.from(cited, url => sourcesByUrl.get(url) ?? { url, title: new URL(url).hostname }),
+          ...raw.filter(source => !cited.has(source.url))];
+        const resolved = await resolveSourceUrls(ordered, options.signal);
         sources = resolved.length;
         markdown += buildSourcesMarkdown(resolved);
       }
       options.signal?.throwIfAborted();
-      return { markdown, snapshot, sources };
+      return { markdown, snapshot, sources, resultKind };
     };
-    if (session.phase === 'initial') {
+    const activeSession = session;
+    const freshSearch = (query: string, next: FreshStart, followUp?: string): NextSearch => {
+      retained = false;
+      progress(next.retriedQuestion ? 'Web results only; retrying the question in a fresh Google conversation'
+        : 'Starting the follow-up in a fresh Google conversation after web results only');
+      return { query, followUp, baseUrl: activeSession.url, useTemporarySession: Boolean(temporaryContext),
+        freshStart: next };
+    };
+    if (session.phase === 'initial' && !session.result) {
       progress('Waiting for AI mode response', 'waiting for generation and content requests to finish');
       session.first = session.latest = await capture();
-      if (session.queuedFollowUp) { session.previous = session.latest.snapshot; session.phase = 'followup'; }
-    }
-    if (session.phase === 'followup') {
-      if (session.queuedFollowUp) {
-        progress('Submitting follow-up', session.queuedFollowUp);
-        if (!await submitFollowUp(Runtime, session.queuedFollowUp)) throw new ConversationError('FOLLOWUP_COMPOSER_UNAVAILABLE', 'No unambiguous conversation follow-up composer was found; no fresh search was submitted.');
-        session.queuedFollowUp = undefined;
+      if (session.latest.resultKind === 'links_only' && !session.freshStart?.retriedQuestion) {
+        return freshSearch(session.query, { isFollowUp: false, ...session.freshStart, retriedQuestion: true }, session.queuedFollowUp);
       }
+      session.result = completedResult(session, session.latest, startTime);
+    }
+    const followUp = options.followUp ?? session.queuedFollowUp;
+    if (followUp) {
+      if (session.latest?.resultKind === 'links_only') {
+        return freshSearch(followUp, { retriedQuestion: false, isFollowUp: true, pairedFirst: session.queuedFollowUp ? session.first : undefined });
+      }
+      progress('Submitting follow-up', followUp);
+      const refused = (reason: string) => {
+        activeSession.queuedFollowUp = undefined;
+        retained = true;
+        return new ConversationError('FOLLOWUP_COMPOSER_UNAVAILABLE',
+          `${reason} No follow-up was submitted. The previous result is available with conversationId ${activeSession.id}.`, activeSession.id);
+      };
+      const beforeSubmission = await monitor!.snapshot(answerSelectors, 10000, options.signal).catch(error => {
+        if (options.signal?.aborted || activeSession.disconnected) throw error;
+        throw refused('Could not read the conversation before sending.');
+      });
+      if (!beforeSubmission.turnId) throw refused('Could not identify the previous turn on the page.');
+      // A lost browser reply could mean the question was sent. Only a
+      // confirmed pre-submission refusal is safe to offer for another attempt.
+      retained = false;
+      if (!await submitFollowUp(Runtime, followUp)) {
+        throw refused('Could not identify a unique follow-up input and send action.');
+      }
+      // Only a dispatched question moves the conversation into a new turn.
+      session.previous = beforeSubmission;
+      session.previousTurnId = session.latest!.snapshot.turnId;
+      session.submittedFollowUp = followUp;
+      session.phase = 'followup';
+      if (options.conversationId && options.followUp) {
+        session.pairOrigin = false;
+        session.freshStart = undefined;
+      }
+      session.result = undefined;
+      session.queuedFollowUp = undefined;
+    }
+    if (session.phase === 'followup' && !session.result) {
       progress('Waiting for follow-up response', 'waiting for a new conversation turn, not a change to the previous answer');
       session.latest = await capture(session.previous);
+      if (session.latest.resultKind === 'links_only') {
+        return freshSearch(session.submittedFollowUp!, { retriedQuestion: true, isFollowUp: true, pairedFirst: session.pairOrigin ? session.first : undefined });
+      }
+      session.result = completedResult(session, session.latest, startTime);
+      session.submittedFollowUp = undefined;
     }
-    const latest = session.latest!;
-    const combined = session.first && session.first !== latest && session.pairOrigin ? `${session.first.markdown}\n\n---\n\n## Follow-up\n\n${latest.markdown}` : latest.markdown;
-    session.result = { status: 'complete', conversationId: session.id, tabId: target.id, pageUrl: latest.snapshot.url,
-      turnId: latest.snapshot.turnId, previousTurnId: session.previous?.turnId,
-      newTurnVerified: session.phase === 'followup' ? true : undefined,
-      browserSession: temporaryContext ? 'temporary' : undefined,
-      markdown: temporaryContext ? 'Answer from a temporary, signed-out Google session.\n\n' + combined : combined,
-      followUpMarkdown: session.phase === 'followup' ? latest.markdown : undefined,
-      sources: latest.sources + (session.pairOrigin && session.first !== latest ? session.first?.sources || 0 : 0), elapsedMs: Date.now() - startTime };
     retained = true;
-    return session.result;
+    return session.result!;
   } catch (error) {
     if (options.signal?.aborted) throw options.signal.reason || new Error('Cancelled');
     if (session?.disconnected && !(error instanceof ConversationError)) throw new ConversationError('CONVERSATION_TAB_MISSING', 'The conversation tab or browser connection was closed. Continuity is lost; start a new search explicitly.');
     if (error instanceof PageIssueError && error.snapshot.issue?.code === 'ai_generation_failed' &&
-      !options.conversationId && !session?.first && !temporaryContext && !useTemporarySession &&
+      session?.phase === 'initial' && !session.first && !temporaryContext && !useTemporarySession &&
       resolveBoolEnv('AI_MODE_FRESH_SESSION_FALLBACK', true)) {
       progress('Google generation failed; retrying once in an isolated signed-out session', error.snapshot.issue.detail);
-      if (session) await discardSession(session);
-      client = target = null; session = undefined; monitor = undefined;
-      const recovered = await runAimodeQueryAttempt(options, true);
-      return { ...recovered, elapsedMs: Date.now() - startTime };
+      return { query: session.query, followUp: session.queuedFollowUp, baseUrl: session.url, useTemporarySession: true, freshStart: session.freshStart };
     }
     if (!(error instanceof PageWaitTimeout) || !session) throw error;
     retained = true;
     const partial = error.snapshot && (!session.previous || isNewResponseTurn(error.snapshot, session.previous)) ? error.snapshot.text?.trim() || '' : '';
     let markdown = `Search pending — ${error.message}.\n\nConversation: ${session.id}\n` +
       'Resume using conversationId alone in this chat. Do not repeat query or submit another follow-up while it is pending.\n';
-    if (session.first && session.phase === 'followup') markdown += `\n## Completed first response\n\n${session.first.markdown}\n`;
+    const first = session.phase === 'followup' ? session.first : session.freshStart?.pairedFirst;
+    if (first) markdown += `\n## Completed first response\n\n${first.markdown}\n`;
     if (partial) markdown += `\n## Partial ${session.phase === 'followup' ? 'follow-up' : 'response'} — not complete\n\n${partial}\n`;
     progress('Search pending; tab kept open', `${target.id}; ${partial.length} chars available`);
     return { status: 'pending', conversationId: session.id, tabId: target.id, pageUrl: error.snapshot?.url || session.url,
-      turnId: error.snapshot?.turnId, previousTurnId: session.previous?.turnId,
+      turnId: error.snapshot?.turnId, previousTurnId: session.previousTurnId,
       newTurnVerified: undefined, browserSession: temporaryContext ? 'temporary' : undefined,
+      freshConversation: session.freshStart ? true : undefined,
       markdown, sources: 0, elapsedMs: Date.now() - startTime };
   } finally {
     abandoned = true;

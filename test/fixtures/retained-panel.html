@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Retained conversation panel</title>
+<main>
+  <div data-xid="aim-mars-turn-root">
+    <div id="original-turn">
+      <div data-xid="VpUvz"><p>Original answer.</p></div>
+      <ul class="bTFeG"><li><a href="https://original.example/">Original source</a></li></ul>
+    </div>
+  </div>
+  <div data-xid="aim-mars-input-plate">
+    <textarea aria-label="Ask anything"></textarea>
+    <button data-xid="input-plate-send-button" aria-label="Send">Send</button>
+  </div>
+</main>
+<script>
+  const mode = new URLSearchParams(location.search).get('q');
+  const panel = document.querySelector('[data-xid="aim-mars-turn-root"]');
+  const original = panel.firstElementChild;
+  const input = document.querySelector('textarea');
+  const questions = [];
+  function resultCards(publisher, domain) {
+    return '<div>1 site</div><p>Here are top web results for exploring this topic:</p>' +
+      '<div>' + publisher + ' · https://' + domain + '/article</div><p>Excerpt from ' + publisher + '.</p>';
+  }
+  document.querySelector('button').onclick = () => {
+    const question = input.value;
+    questions.push(question);
+    if (mode === 'retained-links') fetch('/followup-event?' + new URLSearchParams({ q: question }));
+    input.value = '';
+    const number = questions.length;
+    const child = document.createElement('div');
+    child.innerHTML = '<div role="heading"><span></span></div><div class="response"></div>';
+    const heading = child.querySelector('[role="heading"]');
+    heading.querySelector('span').textContent = mode === 'retained-wrong' ? question + ' again' : question;
+    if (mode === 'retained-hidden') heading.hidden = true;
+    const response = child.querySelector('.response');
+    function finish() {
+      const body = mode === 'retained-links' ? resultCards('Follow-up publisher', 'reply1.example') : '<p>Reply number ' + number + '.</p>';
+      response.innerHTML = '<div data-xid="VpUvz">' + body + '</div>' +
+        '<ul class="bTFeG"><li><a href="https://reply' + number + '.example/">Reply source ' + number + '</a></li></ul>';
+    }
+    if (mode === 'retained-resume') window.finishReply = finish;
+    else finish();
+    if (mode === 'retained-old') original.append(heading, response);
+    else if (mode === 'retained-split') panel.append(heading, response);
+    else panel.append(child);
+  };
+</script>

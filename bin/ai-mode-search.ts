@@ -26,7 +26,7 @@
  *       --max <n>             Max matches (default 5)
  */
 
-import { runAimodeQuery, fetchPageHtml } from "../web-search/aimode.ts";
+import { ConversationError, runAimodeQuery, fetchPageHtml } from "../web-search/aimode.ts";
 import { extractMainContent, extractWindows, validateExtractLimits } from "../web-search/webpage.ts";
 import { canonicalWebToolName, validateSearchRequest } from "../web-search/tool-contract.ts";
 import { randomUUID } from "node:crypto";
@@ -160,6 +160,9 @@ try {
       process.exit(1);
     }
     const ownerId = randomUUID();
+    const closeConversation = (conversationId: string) => runAimodeQuery({
+      ownerId, conversationId, closeConversation: true, host: opts.host, port: opts.port,
+    });
     const result = await runAimodeQuery({
       ...validateSearchRequest({ query: opts.query, followUp: opts.followUp }),
       ownerId,
@@ -171,14 +174,21 @@ try {
       skipLoginCheck: opts.skipLoginCheck,
       launchIfMissing: opts.launchIfMissing,
       onProgress: progress,
+    }).catch(async error => {
+      if (error instanceof ConversationError && error.code === "FOLLOWUP_COMPOSER_UNAVAILABLE" && error.conversationId) {
+        const closed = await closeConversation(error.conversationId);
+        throw new Error("No follow-up was submitted. " + closed.markdown);
+      }
+      throw error;
     });
-    const cleanup = await runAimodeQuery({ ownerId, conversationId: result.conversationId, closeConversation: true });
+    const cleanup = await closeConversation(result.conversationId);
     if (result.status === "pending") {
       process.stdout.write("One-shot CLI: this incomplete result's handle has been released and cannot be resumed in another process.\n\n");
     }
     process.stdout.write(result.markdown + "\n");
+    const label = result.status === "pending" ? "incomplete" : result.resultKind === "links_only" ? "web results only" : "done";
     console.error(
-      `[${result.status === "pending" ? "incomplete" : "done"}] ${result.sources} sources, ${(result.elapsedMs / 1000).toFixed(1)}s total; ` +
+      `[${label}] ${result.sources} sources, ${(result.elapsedMs / 1000).toFixed(1)}s total; ` +
       (cleanup.cleanupConfirmed ? "one-shot conversation closed" : "handle released; browser tab closure could not be confirmed")
     );
     process.exit(0);
