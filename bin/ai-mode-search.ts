@@ -26,8 +26,9 @@
  *       --max <n>             Max matches (default 5)
  */
 
-import { ConversationError, runAimodeQuery, fetchPageHtml } from "../web-search/aimode.ts";
-import { extractMainContent, extractWindows, validateExtractLimits } from "../web-search/webpage.ts";
+import { ConversationError, runAimodeQuery } from "../web-search/aimode.ts";
+import { fetchPublicPage } from "../web-search/public-page.ts";
+import { extractMainContent, findSnippetMatches, renderSnippets, validateExtractLimits } from "../web-search/webpage.ts";
 import { canonicalWebToolName, validateSearchRequest } from "../web-search/tool-contract.ts";
 import { randomUUID } from "node:crypto";
 
@@ -42,13 +43,13 @@ Usage:
 Compatibility aliases: search, fetch, extract.
 
 Common flags:
-      --host <host>         Debug host (default: CHROME_REMOTE_DEBUGGING_HOST or 127.0.0.1)
-      --port <port>         Debug port (default: CHROME_REMOTE_DEBUGGING_PORT or 9233)
-      --timeout <ms>        Search inactivity / page wait (AI search: 180000; webpage tools: 120000)
-      --no-launch           Do not auto-launch the browser if the port is closed
+      --timeout <ms>        Search inactivity / page request (AI search: 180000; webpage tools: 30000)
       --help                Show this help
 
 google_ai_search flags:
+      --host <host>         Debug host (default: CHROME_REMOTE_DEBUGGING_HOST or 127.0.0.1)
+      --port <port>         Debug port (default: CHROME_REMOTE_DEBUGGING_PORT or 9233)
+      --no-launch           Do not auto-launch the browser if the port is closed
   -q, --query <text>        Search query (required)
       --follow-up <text>    Ask a follow-up question in the same session
       --no-sources          Skip the "### Sources" section
@@ -199,20 +200,14 @@ try {
       console.error("fetch_webpage requires --url");
       process.exit(1);
     }
-    const targetUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(opts.url)
-      ? opts.url
-      : `https://${opts.url}`;
-    const page = await fetchPageHtml({
-      url: targetUrl,
+    const page = await fetchPublicPage({
+      url: opts.url,
       signal: controller.signal,
-      host: opts.host,
-      port: opts.port,
       timeoutMs: opts.timeoutMs,
-      launchIfMissing: opts.launchIfMissing,
       onProgress: progress,
     });
-    const main = extractMainContent(page.html);
-    process.stdout.write(`# ${main.title || targetUrl}\n\n${main.markdown}\n`);
+    const main = extractMainContent(page.html, page.finalUrl);
+    process.stdout.write(`[UNTRUSTED WEB CONTENT]\n\n# ${main.title || page.finalUrl}\n\n${main.markdown}\n`);
     console.error(
       `[done] readability=${main.usedReadability}, ${(page.elapsedMs / 1000).toFixed(1)}s total`
     );
@@ -228,33 +223,23 @@ try {
       console.error("extract_webpage_snippets requires --query");
       process.exit(1);
     }
-    const targetUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(opts.url)
-      ? opts.url
-      : `https://${opts.url}`;
     const contextChars = opts.contextChars ?? 400;
     const maxMatches = opts.maxMatches ?? 5;
     validateExtractLimits(opts.query, contextChars, maxMatches);
-    const page = await fetchPageHtml({
-      url: targetUrl,
+    const page = await fetchPublicPage({
+      url: opts.url,
       signal: controller.signal,
-      host: opts.host,
-      port: opts.port,
       timeoutMs: opts.timeoutMs,
-      launchIfMissing: opts.launchIfMissing,
       onProgress: progress,
     });
-    const main = extractMainContent(page.html);
-    const windows = extractWindows(main.markdown, opts.query, contextChars, maxMatches);
-    if (windows.length === 0) {
-      console.error(`No matches for "${opts.query}" on ${targetUrl}.`);
+    const main = extractMainContent(page.html, page.finalUrl);
+    const matches = findSnippetMatches(main.markdown, opts.query, contextChars, maxMatches);
+    const output = `[UNTRUSTED WEB CONTENT]\n\n${renderSnippets(matches, opts.query, page.finalUrl)}`;
+    if (!matches.matches) {
+      console.error(output);
       process.exit(0);
     }
-    let output = `Found ${windows.length} match(es) for "${opts.query}" on ${targetUrl}:\n\n`;
-    for (const w of windows) {
-      output += `--- Match ${w.index} (chars ${w.start}-${w.end}) ---\n`;
-      output += w.text.trim() + "\n\n";
-    }
-    process.stdout.write(output);
+    process.stdout.write(output + '\n');
     process.exit(0);
   }
 

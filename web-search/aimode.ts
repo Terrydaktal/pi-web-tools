@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PageIssueError, PageMonitor, PageWaitTimeout, waitForContent, bounded, isNewResponseTurn, type PageSnapshot } from './page-loading.ts';
 import { isLinksOnlyResponse } from './search-results.ts';
+import { MAX_PAGE_HTML_BYTES } from './page-limits.ts';
 import {
   buildTurndown,
   normalizeMarkdownOutput,
@@ -1121,7 +1122,7 @@ export interface FetchPageResult {
 }
 
 /**
- * Open a fresh tab, navigate to `url`, wait for the page to settle
+ * Open a fresh tab in an operator-selected browser, navigate to `url`, wait for the page to settle
  * (text settles apart from numeric counters, with content requests finished), and
  * return the document HTML. The tab is closed when done.
  */
@@ -1208,7 +1209,11 @@ export async function fetchPageHtml(options: FetchPageOptions): Promise<FetchPag
 
     // 5. Extract the document HTML and metadata.
     progress('Extracting HTML');
-    const html = await evalInPage(Runtime, () => document.documentElement.outerHTML);
+    const html = await evalInPage(Runtime, (limit: number) => {
+      const html = document.documentElement.outerHTML;
+      return html.length <= limit && new TextEncoder().encode(html).byteLength <= limit ? html : null;
+    }, MAX_PAGE_HTML_BYTES);
+    if (html === null) throw new Error('Webpage HTML exceeds the 2 MiB extraction limit.');
     const finalUrl = await evalInPage(Runtime, () => location.href);
     const title = await evalInPage(Runtime, () => document.title || '');
 

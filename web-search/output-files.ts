@@ -1,4 +1,5 @@
 import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,4 +19,10 @@ export async function saveFullOutput(kind: 'search' | 'fetch' | 'extract', text:
     await rm(directory, { recursive: true, force: true });
     throw error;
   }
+}
+
+export async function saveOriginalWebOutput(kind: 'search' | 'fetch' | 'extract', text: string) {
+  const path = await saveFullOutput(kind, text);
+  return { path, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex'),
+    coverage: 'full-web-tool-output' as const };
 }

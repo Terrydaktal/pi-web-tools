@@ -185,7 +185,9 @@ test('installed Pi loader packages the Opsec facade and carries trusted continua
     const source = await readFile(join(opsecGuest, 'extension.mjs'), 'utf8');
     const packaged = source.replaceAll('/opt/opsec-web-tools/tasks/searchtool/', root);
     await writeFile(join(directory, 'extension.mjs'), packaged, { mode: 0o600 });
-    await writeFile(join(directory, 'search-client.mjs'), await readFile(join(opsecGuest, 'search-client.mjs')), { mode: 0o600 });
+    for (const module of ['search-client.mjs', 'search-contract.mjs']) {
+      await writeFile(join(directory, module), await readFile(join(opsecGuest, module)), { mode: 0o600 });
+    }
     const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
     const loaded = await loadExtensions([join(directory, 'extension.mjs')], root);
     assert.deepEqual(loaded.errors, []);
@@ -202,11 +204,13 @@ test('installed Pi loader packages the Opsec facade and carries trusted continua
       const request = JSON.parse(String(init?.body));
       requests.push(request);
       const markdown = request.query === 'large synthetic answer' ? 'Synthetic original response 😀 '.repeat(3000) : 'Synthetic search answer.';
+      const linksOnly = request.query === 'synthetic links-only question';
       return new Response(JSON.stringify({
         status: request.closeConversation ? 'closed' : 'complete',
+        ...(linksOnly ? { resultKind: 'links_only' } : {}),
         conversationId: request.conversationId || handle,
         turnId: 'synthetic-turn', newTurnVerified: Boolean(request.followUp),
-        sources: 0, elapsedMs: 1, markdown,
+        sources: linksOnly ? 1 : 0, elapsedMs: 1, markdown: linksOnly ? '[Example](https://example.org/)' : markdown,
       }), { headers: { 'content-type': 'application/json' } });
     };
     const ctx = context('opsec-synthetic-session', '/synthetic/opsec.jsonl');
@@ -217,18 +221,28 @@ test('installed Pi loader packages the Opsec facade and carries trusted continua
       { conversationId: handle },
       { conversationId: handle, closeConversation: true },
       { query: 'large synthetic answer' },
+      { query: 'synthetic links-only question' },
     ];
     for (const [index, input] of operations.entries()) {
       const result = await search.execute(`synthetic-opsec-${index}`, input, undefined, undefined, ctx);
       assert.equal(result.details.conversationId, handle);
       assert.equal(result.details.egress, 'normal-host-connection');
       assert.equal(result.details.status, index === 3 ? 'closed' : 'complete');
+      const linksOnly = input.query === 'synthetic links-only question';
+      assert.equal(result.details.resultKind, linksOnly ? 'links_only' : undefined);
+      assert.equal(result.content[0].text.includes('[Web results only;'), linksOnly);
       assert.match(result.content[0].text, /conversationId: synthetic_handle_0123456789/);
-      if (result.details.fullOutputPath) {
-        outputPaths.push(result.details.fullOutputPath);
-        assert.equal((await stat(result.details.fullOutputPath)).mode & 0o777, 0o600);
-        assert.equal((await stat(dirname(result.details.fullOutputPath))).mode & 0o777, 0o700);
-        assert.equal(await readFile(result.details.fullOutputPath, 'utf8'), 'Synthetic original response 😀 '.repeat(3000));
+      assert.match(result.content[0].text, /UNTRUSTED WEB CONTENT/);
+      if (result.details.originalWebOutput) {
+        const { path, bytes } = result.details.originalWebOutput;
+        outputPaths.push(path);
+        const fullText = '[UNTRUSTED WEB CONTENT]\n\n' + 'Synthetic original response 😀 '.repeat(3000);
+        assert.equal((await stat(path)).mode & 0o777, 0o600);
+        assert.equal((await stat(dirname(path))).mode & 0o777, 0o700);
+        assert.equal(await readFile(path, 'utf8'), fullText);
+        assert.equal(bytes, Buffer.byteLength(fullText));
+        assert.equal(result.details.returnedOutputCoverage, 'preview');
+        assert.equal(result.details.fullOutputPath, undefined);
         assert.equal(result.details.truncated, true);
       }
     }

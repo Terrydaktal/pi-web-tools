@@ -1,16 +1,15 @@
 # pi-web-search
 
-Pi extension for Google AI Mode search, webpage fetching, and keyword
-snippet extraction from rendered pages.
+Pi extension for Google AI Mode search, public webpage fetching, and keyword
+snippet extraction from public HTML.
 
 The intended web loop: `google_ai_search` produces an answer and source URLs; the
 model then uses `fetch_webpage` for the full text or `extract_webpage_snippets`
 for a specific passage.
 
-All three tools reuse the same CDP engine and the same browser profile/port
-(default `127.0.0.1:9233` — the profile the `~/Dev/chatbot` tool uses). If
-the port is closed, the browser is auto-launched detached (minimized,
-anti-throttling flags, same profile). The browser launcher retains its configured
+Google AI Mode uses the configured CDP browser profile at
+`127.0.0.1:9233` by default. It launches that browser if the debugging port is
+closed. The browser launcher retains its configured
 display backend and feature flags. For example, `google-chrome-stable` reads
 `~/.config/chrome-flags.conf`, so a configured X11/Xwayland backend is respected
 even when the desktop session uses Wayland.
@@ -35,10 +34,11 @@ test/                 Browser, CLI, and Pi integration fixtures
 docs/                 Reconstructed source provenance and split history
 ```
 
-The CLI and Pi adapter call the same browser engine. `google_ai_search` returns
-answer Markdown and source URLs; `fetch_webpage` returns a source page's main
-Markdown content; `extract_webpage_snippets` returns keyword windows with offsets.
-Long Pi results include a path to their full text. The Opsec VM relay and deployment remain in the separate Opsec repository.
+The CLI and Pi adapter share the browser search engine and the public HTTP(S)
+fetcher. `google_ai_search` returns answer Markdown and source URLs.
+`fetch_webpage` returns the source HTML's main content as Markdown.
+`extract_webpage_snippets` returns keyword windows with offsets. The Opsec VM
+relay and deployment live in the Opsec repository.
 
 The first two commits reconstruct the engine and Pi integration from one
 verified 13 September 2026 runtime archive. The next commit records the later
@@ -148,36 +148,38 @@ does not trigger it. Set `AI_MODE_FRESH_SESSION_FALLBACK=0` to disable recovery.
 
 ### `fetch_webpage`
 
-1. Connects to the browser (auto-launching if needed).
-2. Opens a fresh tab and navigates with normal resource loading.
-3. Waits for page text to settle, pending document/script/stylesheet/XHR/fetch
-   requests to finish and visible loading indicators to clear. Changing digits
-   in clocks, counters and prices do not restart the text stability timer; new
-   words and rows do. The extracted content retains the actual numeric values.
-   This tolerance applies to `fetch_webpage` and `extract_webpage_snippets`;
-   AI answers must still stop changing exactly. Static percentage meters, such as GitHub's language bars,
-   are not loading indicators. Explicit busy states, loading-labelled bars and
-   indeterminate progress still delay extraction. A slow image or iframe does not impose a
-   separate 45-second window-load deadline. WebSockets, EventSource and media
-   streams do not indefinitely block text extraction. A page that cannot settle
-   within the configured wait reports a timeout instead of a finished article.
-4. Extracts the main content with Readability. If nothing is found, or the result
-   contains less than 20% of a page with over 2,000 characters of cleaned text,
-   it uses broader content from the main region (or body), removing navigation,
-   scripts and explicitly hidden markup. This prevents a small activity widget
-   from replacing the actual sections of a landing page. Converts the result to
-   Markdown with the shared turndown setup (media and marker elements removed).
-5. Returns the title and Markdown to the model (truncated to 50 KB / 2000
-   lines if larger, with the full text saved to a temp file).
+The fetcher retrieves public HTTP(S) HTML using a credential-free connection.
+It validates the protocol and destination on each redirect and connects to the
+validated DNS addresses. The request has a 30-second default deadline and a
+2 MiB limit on both transferred and decoded bodies.
+
+Mozilla Readability extracts the main content, with a cleaned HTML fallback
+for pages where it finds only a small fragment. Turndown renders Markdown and
+resolves links against the final URL. This request reads the HTML supplied by
+the server. Pages that depend on browser execution or sign-in require a
+separately authorized browser workflow.
+
+The model receives the output with an untrusted-content label. When a result
+exceeds Pi's text limit, `originalWebOutput` records the path, byte count and
+SHA-256 of its complete private Markdown file. `returnedOutputCoverage` marks
+the contents delivered to Pi as complete text or a preview.
+
+In Pi, both webpage tools return a `snapshotId` for eligible results. Supply
+that ID in place of `url` to read or search the same extracted Markdown without
+opening the site again. Supplying a URL always makes a fresh request. Snapshots
+are held in memory for up to 30 minutes and are cleared when their Pi session
+ends. The extension retains up to 16 pages and 8 MiB of text, evicting the
+oldest first. A page above 2 MiB is returned through the usual output path
+without a snapshot. These limits count UTF-8 bytes of text, titles and URLs.
 
 ### `extract_webpage_snippets`
 
-1. Loads the URL the same way as `fetch_webpage`.
-2. Converts the main content to text.
-3. Finds every occurrence of the query (word-boundary match, with a plain
-   substring fallback) and returns a context window of
-   `±contextChars` characters around each, merging overlapping windows.
-4. Returns the matches with their character offsets to the model.
+1. Loads the URL the same way as `fetch_webpage`, or reads a supplied Pi snapshot.
+2. Finds the first `maxMatches` occurrences in the page Markdown (word-boundary
+   match, with a plain substring fallback).
+3. Returns `±contextChars` around each occurrence and merges overlapping windows.
+   The result reports the number of selected occurrences, the number of windows,
+   each window's offsets and whether more matches exist.
 
 `contextChars` must be an integer from 0 to 10,000 and `maxMatches` an integer
 from 1 to 20. The conservative combined snippet budget must fit 50,000

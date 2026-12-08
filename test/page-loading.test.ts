@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, openSync, closeSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -59,6 +60,8 @@ const server = createServer((req, res) => {
   if (url.pathname === '/never-frame') { res.setHeader('content-type', 'text/html'); res.write('<!doctype html><main>Loading iframe'); return; }
   if (url.pathname === '/events') { res.setHeader('content-type', 'text/event-stream'); res.write('data: ready\n\n'); return; }
   if (url.pathname === '/page') return html(res, '<link rel="stylesheet" href="/style.css"><img src="/logo.svg"><main>Loading article...</main><script src="/googleusercontent.com/app.js"></script>');
+  if (url.pathname === '/snapshot-redirect') { res.writeHead(302, { location: '/docs/v1/page' }); return res.end(); }
+  if (url.pathname === '/docs/v1/page') return html(res, '<main><p>A source with needle and needle and needle. <a href="../paper">Read the paper</a>.</p></main>');
   if (url.pathname === '/ticker') return html(res, `<header>Live report</header><div id="clock">00:01:00</div>
     <link rel="stylesheet" href="/style.css"><img src="/logo.svg"><main>Loading article...</main>
     <script>let seconds=60; setInterval(()=>{ document.querySelector('#clock').textContent='00:00:'+String(seconds--).padStart(2,'0'); },60);</script>
@@ -467,7 +470,30 @@ browserTest('all three registered tools work through the installed Pi extension 
   Object.assign(process.env, { CHROME_REMOTE_DEBUGGING_PORT: String(port), AI_MODE_URL: `${origin}/ai`, AI_MODE_SKIP_LOGIN_CHECK: '1', AI_MODE_INCLUDE_SOURCES: '0' });
   try {
     const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
-    const loaded = await loadExtensions([join(root, 'web-search/index.ts')], root);
+    const runtime = join(root, 'web-search/index.ts');
+    const defaults = await loadExtensions([runtime], root);
+    assert.deepEqual(defaults.errors, []);
+    await assert.rejects(defaults.extensions[0].tools.get('fetch_webpage').definition.execute('private',
+      { url: `${origin}/private-fixture` }, undefined, undefined, {}), /public network destination/);
+    assert.equal(counts.get('/private-fixture'), undefined);
+
+    const fixtureDir = await mkdtemp(join(tmpdir(), 'web-loader-fixture-'));
+    t.after(() => rm(fixtureDir, { recursive: true, force: true }));
+    const wrapper = join(fixtureDir, 'extension.mjs');
+    const engine = join(root, 'web-search/aimode.ts');
+    await writeFile(wrapper, `
+      import register from ${JSON.stringify(runtime)};
+      import { fetchPageHtml } from ${JSON.stringify(engine)};
+      export default pi => register(pi, { fetchPage: options => {
+        if (new URL(options.url).pathname === '/spill-fixture') return {
+          html: '<main><article><p>' + 'Synthetic long public paragraph, with retained article content. '.repeat(2_000) +
+            'OMITTEDFIXTURETAIL</p></article></main>',
+          finalUrl: options.url, elapsedMs: 0,
+        };
+        return fetchPageHtml({ ...options, stableMs: 80, pollIntervalMs: 40 });
+      } });
+    `);
+    const loaded = await loadExtensions([wrapper], root);
     assert.deepEqual(loaded.errors, []);
     const tools = loaded.extensions[0].tools;
     assert.deepEqual([...tools.keys()], ['google_ai_search', 'fetch_webpage', 'extract_webpage_snippets']);
@@ -486,7 +512,44 @@ browserTest('all three registered tools work through the installed Pi extension 
         assert.match(text, /Example snippet number 10\./);
         assert.equal(counts.get('/ai?q=links-only-pi'), 2);
       } else assert.match(text, /needleword/);
+      assert.match(text, /UNTRUSTED WEB CONTENT/);
     }
+    const owner = { sessionManager: { getSessionId: () => 'snapshot-owner' } };
+    const other = { sessionManager: { getSessionId: () => 'snapshot-other' } };
+    const fetchPage = tools.get('fetch_webpage').definition;
+    const extract = tools.get('extract_webpage_snippets').definition;
+    const page = await fetchPage.execute('page', { url: `${origin}/snapshot-redirect` }, undefined, undefined, owner);
+    assert(page.content[0].text.includes(`[Read the paper](${origin}/docs/paper)`));
+    const { snapshotId } = page.details;
+    assert(snapshotId && page.content[0].text.includes(snapshotId));
+    const samePage = await fetchPage.execute('saved-page', { snapshotId }, undefined, undefined, owner);
+    assert.equal(samePage.content[0].text, page.content[0].text);
+    const args = { snapshotId, query: 'needle', maxMatches: 2, contextChars: 40 };
+    const excerpt = await extract.execute('excerpt', args, undefined, undefined, owner);
+    assert.equal(excerpt.details.matches, 2);
+    assert.equal(excerpt.details.windows, 1);
+    assert.equal(excerpt.details.moreMatches, true);
+    assert.equal(excerpt.details.finalUrl, `${origin}/docs/v1/page`);
+    assert.match(excerpt.content[0].text, /additional matches/i);
+    const complete = await extract.execute('all', { ...args, maxMatches: 3 }, undefined, undefined, owner);
+    assert.equal(complete.details.matches, 3);
+    assert.equal(complete.details.moreMatches, false);
+    const spill = await fetchPage.execute('spill-fixture', { url: `${origin}/spill-fixture` }, undefined, undefined, owner);
+    const original = spill.details.originalWebOutput;
+    assert.ok(original);
+    t.after(() => rm(dirname(original.path), { recursive: true, force: true }));
+    const bytes = await readFile(original.path);
+    assert.equal(spill.details.fullOutputPath, undefined);
+    assert.equal(spill.details.returnedOutputCoverage, 'preview');
+    assert.equal(original.bytes, bytes.length);
+    assert.equal(original.sha256, createHash('sha256').update(bytes).digest('hex'));
+    assert.ok(bytes.includes('OMITTEDFIXTURETAIL'), 'the full Markdown spill retains the last article text');
+    assert.ok(!spill.content[0].text.includes('OMITTEDFIXTURETAIL'), 'the Pi preview omits the tail');
+    await assert.rejects(extract.execute('other', args, undefined, undefined, other), /snapshot.*unavailable/i);
+    await assert.rejects(extract.execute('mixed', { ...args, url: origin }, undefined, undefined, owner), /either.*url.*snapshotId/i);
+    for (const close of loaded.extensions[0].handlers.get('session_shutdown')!) await close({}, owner);
+    await assert.rejects(extract.execute('closed', args, undefined, undefined, owner), /snapshot.*unavailable/i);
+    assert.equal(counts.get('/docs/v1/page'), 1);
   } finally {
     for (const name of names) if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
   }

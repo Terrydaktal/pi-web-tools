@@ -10,9 +10,16 @@
  *   context" for webpages.
  */
 
-import { JSDOM } from 'jsdom';
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { buildTurndown } from './markdown.ts';
+import { randomUUID } from 'node:crypto';
+import { assertPageHtmlSize } from './page-limits.ts';
+
+// Silence benign jsdom CSS parser errors (e.g. modern @layer/@container rules)
+// so they do not print directly to stderr and corrupt Pi's terminal UI.
+const quietVirtualConsole = new VirtualConsole();
+quietVirtualConsole.on('jsdomError', () => {});
 
 // ---------------------------------------------------------------------------
 // Main content extraction
@@ -31,9 +38,62 @@ export interface MainContent {
   usedReadability: boolean;
 }
 
-export function extractMainContent(html: string): MainContent {
-  const dom = new JSDOM(html);
+export interface PageSnapshot {
+  url: string;
+  finalUrl: string;
+  title: string;
+  markdown: string;
+  usedReadability: boolean;
+}
+
+/** Keep only rendered text, scoped to the Pi session that fetched it. */
+export class PageSnapshots {
+  private entries = new Map<string, { owner: string; page: PageSnapshot; size: number; expiresAt: number; timer: ReturnType<typeof setTimeout> }>();
+  private bytes = 0;
+
+  retain(owner: string, page: PageSnapshot): string | undefined {
+    const size = [page.url, page.finalUrl, page.title, page.markdown].reduce((total, s) => total + Buffer.byteLength(s), 0);
+    if (size > 2 * 1024 * 1024) return undefined;
+    while (this.entries.size >= 16 || this.bytes + size > 8 * 1024 * 1024) {
+      this.remove(this.entries.keys().next().value!);
+    }
+    const id = randomUUID();
+    const lifetime = 30 * 60_000;
+    const expiresAt = Date.now() + lifetime;
+    const timer = setTimeout(() => this.remove(id), lifetime);
+    timer.unref();
+    this.entries.set(id, { owner, page, size, expiresAt, timer });
+    this.bytes += size;
+    return id;
+  }
+
+  read(owner: string, id: string): PageSnapshot {
+    const entry = this.entries.get(id);
+    if (!entry || entry.owner !== owner || entry.expiresAt <= Date.now()) {
+      throw new Error('Page snapshot unavailable in this session. Supply the URL to fetch a new version.');
+    }
+    return entry.page;
+  }
+
+  clearOwner(owner: string) {
+    for (const [id, entry] of this.entries) if (entry.owner === owner) this.remove(id);
+  }
+
+  private remove(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.bytes -= entry.size;
+    this.entries.delete(id);
+  }
+}
+
+export function extractMainContent(html: string, finalUrl?: string): MainContent {
+  assertPageHtmlSize(html);
+  const dom = new JSDOM(html, { url: finalUrl, virtualConsole: quietVirtualConsole });
   const doc = dom.window.document;
+  // Resolve before cloning so Readability and the cleaned-page fallback both retain the browser's link targets.
+  if (finalUrl) for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href]')) link.setAttribute('href', link.href);
   const fallbackDoc = doc.cloneNode(true) as Document;
   const fallbackRoot = fallbackDoc.querySelector('main, [role="main"]') || fallbackDoc.body || fallbackDoc.documentElement;
   // Compare against readable page content, not scripts or a large navigation
@@ -143,8 +203,11 @@ export function extractWindows(
   contextChars: number,
   maxMatches: number
 ): SnippetWindow[] {
+  return findSnippetMatches(text, query, contextChars, maxMatches).windows;
+}
+
+export function findSnippetMatches(text: string, query: string, contextChars: number, maxMatches: number) {
   validateExtractLimits(query, contextChars, maxMatches);
-  if (!text) return [];
 
   const escaped = escapeRegExp(query);
   let re: RegExp;
@@ -184,5 +247,13 @@ export function extractWindows(
     }
   }
 
-  return windows;
+  return { windows, matches: matches.length, moreMatches: m !== null };
+}
+
+export function renderSnippets(result: ReturnType<typeof findSnippetMatches>, query: string, url: string): string {
+  if (!result.matches) return `No matches for "${query}" on ${url}.`;
+  const count = `${result.matches} match(es) in ${result.windows.length} window(s)`;
+  const notice = result.moreMatches ? ' Additional matches exceed maxMatches.' : '';
+  const sections = result.windows.map((w, i) => `--- Window ${i + 1} (chars ${w.start}-${w.end}) ---\n${w.text}`);
+  return `Found ${count} for "${query}" on ${url}.${notice}\n\n${sections.join('\n\n')}`;
 }

@@ -99,8 +99,13 @@
       ]
     },
     {
+      "id": "WEB-PAGE-SNAPSHOT",
+      "contract": "Fresh pages resolve links relative to the final URL and document base. Pi snapshot handles read the same rendered version across fetch and snippet calls, enforce owner and expiry, and bound retained bytes and count.",
+      "tests": ["webpage.test.ts", "page-loading.test.ts"]
+    },
+    {
       "id": "EXTRACT-BOUNDS",
-      "contract": "Validate integer and aggregate extraction limits before network work and preserve complete Unicode characters",
+      "contract": "Validate integer and aggregate extraction limits before network work, preserve complete Unicode characters, count occurrences and merged windows independently and report additional matches beyond the cap",
       "tests": [
         "webpage.test.ts",
         "cli-contract.test.ts",

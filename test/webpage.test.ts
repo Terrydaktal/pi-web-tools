@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractMainContent, extractWindows, validateExtractLimits, EXTRACT_MAX_OUTPUT_CHARS } from '../web-search/webpage.ts';
+import { extractMainContent, extractWindows, findSnippetMatches, PageSnapshots, validateExtractLimits, EXTRACT_MAX_OUTPUT_CHARS } from '../web-search/webpage.ts';
+
+test('a relative document base applies to both relative and root links', () => {
+  const result = extractMainContent('<head><base href="../refs/"></head><main><p>Read <a href="study">the study</a> and <a href="/appendix#x">its appendix</a>.</p></main>', 'https://example.invalid/v2/posts/final');
+  assert.match(result.markdown, /\(https:\/\/example\.invalid\/v2\/refs\/study\)/);
+  assert.match(result.markdown, /\(https:\/\/example\.invalid\/appendix#x\)/);
+});
+
+test('snippet counts separate capped occurrences from merged windows', () => {
+  for (const [text, expected, more] of [['x x', 2, false], ['x x x', 2, true], ['other', 0, false]] as const) {
+    const result = findSnippetMatches(text, 'x', 4, 2);
+    assert.equal(result.matches, expected);
+    assert.equal(result.windows.length, expected ? 1 : 0);
+    assert.equal(result.moreMatches, more);
+  }
+});
+
+test('page snapshots enforce owner, count, byte and lifetime bounds', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const store = new PageSnapshots();
+  const page = { url: 'https://example.invalid', finalUrl: 'https://example.invalid', title: 'v1', markdown: 'body', usedReadability: true };
+  const first = store.retain('a', page)!;
+  const second = store.retain('b', page)!;
+  assert.throws(() => store.read('b', first), /unavailable/);
+  store.clearOwner('a');
+  assert.throws(() => store.read('a', first), /unavailable/);
+  assert.equal(store.read('b', second).title, 'v1');
+  for (let i = 0; i < 16; i++) store.retain('b', page);
+  assert.throws(() => store.read('b', second), /unavailable/);
+  assert.equal(store.retain('b', { ...page, markdown: '😀'.repeat(600_000) }), undefined);
+  const large = { ...page, markdown: 'x'.repeat(2_000_000) };
+  const oldest = store.retain('b', large)!;
+  for (let i = 0; i < 4; i++) store.retain('b', large);
+  assert.throws(() => store.read('b', oldest), /unavailable/);
+  const newest = store.retain('b', page)!;
+  t.mock.timers.tick(30 * 60_000);
+  assert.throws(() => store.read('b', newest), /unavailable/);
+});
 
 test('a small activity widget cannot replace the substantive sections of a landing page', () => {
   const activity = Array.from({ length: 10 }, (_, i) =>
