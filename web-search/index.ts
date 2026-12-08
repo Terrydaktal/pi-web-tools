@@ -20,10 +20,8 @@ import {
   DEFAULT_MAX_LINES,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { runAimodeQuery, disposeAimodeConversations } from "./aimode.ts";
-import { extractMainContent, findSnippetMatches, renderSnippets, validateExtractLimits, PageSnapshots, type PageSnapshot } from "./webpage.ts";
+import { PageSnapshots, type PageSnapshot } from "./page-snapshots.ts";
 import { saveOriginalWebOutput } from "./output-files.ts";
-import { fetchPublicPage, publicPageUrl } from "./public-page.ts";
 import { canonicalWebToolName, WEB_TOOL_NAMES, searchOwnerId, validateSearchRequest, type SearchRequest } from "./tool-contract.ts";
 
 export type SearchToolInput = SearchRequest;
@@ -51,13 +49,18 @@ async function renderWebOutput(kind: 'search' | 'fetch' | 'extract', markdown: s
 }
 
 const registeredWebSearch = new WeakSet<object>();
+let aimodeModule: Promise<typeof import("./aimode.ts")> | undefined;
+let disposeAimodeConversations: typeof import("./aimode.ts").disposeAimodeConversations | undefined;
+let publicPageModule: Promise<typeof import("./public-page.ts")> | undefined;
+let webpageModule: Promise<typeof import("./webpage.ts")> | undefined;
 
 export default function registerWebSearch(pi: ExtensionAPI,
-  { fetchPage = fetchPublicPage }: { fetchPage?: typeof fetchPublicPage } = {}) {
+  { fetchPage }: { fetchPage?: typeof import("./public-page.ts").fetchPublicPage } = {}) {
   if (pi && typeof pi === "object") {
     if (registeredWebSearch.has(pi)) return;
     registeredWebSearch.add(pi);
   }
+  let session = { closed: false };
   const snapshots = new PageSnapshots();
   const pageFields = {
     url: Type.Optional(Type.String({ description: "Fetch the public HTML document at this HTTP(S) URL." })),
@@ -66,24 +69,31 @@ export default function registerWebSearch(pi: ExtensionAPI,
   const pageSelection = { oneOf: [{ required: ["url"] }, { required: ["snapshotId"] }] };
   async function loadPage(input: FetchToolInput, ctx: ExtensionContext, signal: AbortSignal | undefined,
     progress: (phase: string, detail?: string) => void): Promise<{ page: PageSnapshot; snapshotId?: string; elapsedMs: number }> {
+    const currentSession = session;
     signal?.throwIfAborted();
     if (input.snapshotId !== undefined) {
       if (input.url !== undefined) throw new Error("Supply either url or snapshotId.");
       return { page: snapshots.read(searchOwnerId(ctx), input.snapshotId), snapshotId: input.snapshotId, elapsedMs: 0 };
     }
     if (!input.url?.trim()) throw new Error("url is required when snapshotId is omitted.");
+    const { fetchPublicPage, publicPageUrl } = await (publicPageModule ??= import("./public-page.ts"));
+    signal?.throwIfAborted();
     const url = publicPageUrl(input.url).href;
-    const loaded = await fetchPage({ url, signal, onProgress: progress });
+    const loaded = await (fetchPage ?? fetchPublicPage)({ url, signal, onProgress: progress });
+    signal?.throwIfAborted();
+    const { extractMainContent } = await (webpageModule ??= import("./webpage.ts"));
     signal?.throwIfAborted();
     const { markdown, usedReadability, title } = extractMainContent(loaded.html, loaded.finalUrl);
     const page = { url, finalUrl: loaded.finalUrl, markdown, usedReadability, title };
-    const snapshotId = ctx?.sessionManager?.getSessionId?.() ? snapshots.retain(searchOwnerId(ctx), page) : undefined;
+    const snapshotId = !currentSession.closed && ctx?.sessionManager?.getSessionId?.()
+      ? snapshots.retain(searchOwnerId(ctx), page) : undefined;
     return { page, elapsedMs: loaded.elapsedMs, snapshotId };
   }
   const snapshotNotice = (id?: string) => id
     ? `\n\n[Page snapshotId: ${id}]` : "\n\n[Page snapshot unavailable; use the URL for a fresh version.]";
   // Advertise canonical names, including when restoring old tool selections.
   pi.on("session_start", () => {
+    if (session.closed) session = { closed: false };
     const active = pi.getActiveTools();
     const canonical = [...new Set([...active.map(canonicalWebToolName), ...WEB_TOOL_NAMES])];
     if (canonical.length !== active.length || canonical.some((name, index) => name !== active[index])) {
@@ -91,9 +101,10 @@ export default function registerWebSearch(pi: ExtensionAPI,
     }
   });
   pi.on("session_shutdown", async (_event, ctx) => {
+    session.closed = true;
     const owner = searchOwnerId(ctx);
     snapshots.clearOwner(owner);
-    await disposeAimodeConversations(owner);
+    await disposeAimodeConversations?.(owner);
   });
 
   pi.registerTool({
@@ -124,15 +135,21 @@ export default function registerWebSearch(pi: ExtensionAPI,
       closeConversation: Type.Optional(Type.Boolean({ description: "Close the owned conversation. Supply conversationId only, with no question." })),
     }, { additionalProperties: false }),
     async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const currentSession = session;
       const request = validateSearchRequest(params);
       const ownerId = searchOwnerId(ctx);
+      signal?.throwIfAborted();
 
       onUpdate?.({
         content: [{ type: "text", text: request.closeConversation ? "Closing Google conversation" :
           request.conversationId ? "Continuing Google conversation" : "Searching Google AI mode" }],
       });
 
-      const result = await runAimodeQuery({
+      const browser = await (aimodeModule ??= import("./aimode.ts"));
+      signal?.throwIfAborted();
+      if (currentSession.closed) throw new Error("The Pi session ended before the search started.");
+      disposeAimodeConversations = browser.disposeAimodeConversations;
+      const result = await browser.runAimodeQuery({
         ...request,
         ownerId,
         signal,
@@ -244,6 +261,8 @@ export default function registerWebSearch(pi: ExtensionAPI,
       if (!query) throw new Error("query is required");
       const contextChars = params.contextChars ?? 400;
       const maxMatches = params.maxMatches ?? 5;
+      signal?.throwIfAborted();
+      const { findSnippetMatches, renderSnippets, validateExtractLimits } = await (webpageModule ??= import("./webpage.ts"));
       validateExtractLimits(query, contextChars, maxMatches);
       const { page, snapshotId } = await loadPage(params, ctx, signal, (phase, detail) => {
         onUpdate?.({ content: [{ type: "text", text: detail ? `${phase} (${detail})` : phase }] });
