@@ -200,7 +200,9 @@ export class PageMonitor {
         if (request.frameId === frameId) this.finish(requestId);
       }
     });
-    listen('Network.requestWillBeSent', ({ requestId, type, frameId, request }) => {
+    listen('Network.requestWillBeSent', ({ requestId, type, frameId, request, documentURL, redirectResponse }) => {
+      // Chrome reuses the request ID across redirects. Reclassify each hop.
+      if (redirectResponse) this.finish(requestId);
       // Media, WebSockets, EventSource and beacons must not hold text extraction
       // open indefinitely. Scripts/styles and XHR/fetch can supply the content.
       if (!['Document', 'Script', 'Stylesheet', 'XHR', 'Fetch'].includes(type)) return;
@@ -209,10 +211,13 @@ export class PageMonitor {
       // leaving their loadingFinished event invisible to this subscription).
       if (frameId && this.mainFrameId && frameId !== this.mainFrameId) return;
       if (type === 'Document' && frameId === this.mainFrameId) this.documentIssue = null;
-      // Omit query strings and bound paths in progress diagnostics.
+      // Keep query strings out of progress diagnostics.
       let url = '';
-      try { const parsed = new URL(request.url); url = `${parsed.origin}${parsed.pathname}`.slice(0, 160); } catch { /* non-URL request */ }
-      this.requests.set(requestId, { type, frameId, url });
+      try { const parsed = new URL(request.url); url = `${parsed.origin}${parsed.pathname}`; } catch { /* non-URL request */ }
+      // Bing appends optional related searches below the existing results.
+      if ((type === 'XHR' || type === 'Fetch') && url === 'https://www.bing.com/asyncBOPMRS' &&
+          /^https:\/\/www\.bing\.com\/search\/?(?:[?#]|$)/.test(documentURL)) return;
+      this.requests.set(requestId, { type, frameId, url: url.slice(0, 160) });
       this.lastNetworkChangeAt = Date.now();
     });
     listen('Network.responseReceived', ({ requestId, response }) => {

@@ -84,6 +84,14 @@
       ]
     },
     {
+      "id": "FETCH-CONTENT-READINESS",
+      "contract": "A stable Bing results page can finish with its optional related-search XHR or Fetch still open. Other content requests continue to gate completion, including when a redirect changes which resource is pending.",
+      "tests": [
+        "page-monitor.test.ts",
+        "page-loading.test.ts"
+      ]
+    },
+    {
       "id": "EXTRACT-BOUNDS",
       "contract": "Validate integer and aggregate extraction limits before network work and preserve complete Unicode characters",
       "tests": [
