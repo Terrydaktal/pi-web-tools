@@ -1,10 +1,11 @@
 # pi-web-search
 
-Pi extension for Google AI Mode search, public document retrieval, JavaScript
-rendering, and Wayback recovery.
+Pi extension for ranked web, news, and image search, Google AI Mode, public
+document retrieval, JavaScript rendering, and Wayback recovery.
 
 | Tool | Use |
 | --- | --- |
+| `web_search` | Ranked web, news, or image results with optional excerpts read from the source pages |
 | `google_ai_search` | Google AI Mode answers, source links, and follow-up conversations |
 | `fetch_webpage` | Public HTML and its metadata, text PDFs, JSON, CSV, and plain text |
 | `render_webpage` | Public pages whose content appears after JavaScript runs |
@@ -32,7 +33,7 @@ browser with a public-destination proxy.
 
 ```text
 index.ts              Standalone Pi entrypoint
-web-search/           CDP search, public retrieval, and document extractors
+web-search/           CDP search, public retrieval, extractors, and provider adapters
   browser/            Browser launcher, process guard, and renderer proxy
 bin/ai-mode-search.ts  Standalone CLI
 test/                 Browser, CLI, and Pi integration fixtures
@@ -209,6 +210,34 @@ including subresources and redirects. The browser, temporary profile, and
 connections are cleaned up on completion, failure, or cancellation. Rendered
 HTML is limited to 2 MiB and browser traffic to 64 MiB.
 
+### `web_search`
+
+Returns ranked results for `kind: "web"` (default), `"news"`, or `"images"`.
+Web and image searches check query terms against result text and URLs. Bing is
+the primary provider for general searches, with DuckDuckGo Lite available for
+web searches and Openverse for open-licensed image results when few Bing hits
+match. Images include image and thumbnail URLs when available.
+Image ranking favors stronger term overlap. A short caption can match the
+leading subject of a longer query even when the caption omits context words.
+If a search returns no matches, the response names providers that completed
+without matching results and reports any provider errors separately.
+
+Supply `site` to restrict results to a domain and its subdomains. The
+domain is sent as a search operator for web and news. `since` and `until`
+are inclusive `YYYY-MM-DD` bounds on provider-supplied result dates. News
+searches with a domain or date filter try Google News RSS with the corresponding
+query operators. Google News can supply an article redirect and a separate
+publisher homepage. Web date filtering checks dates supplied by the providers.
+The tool verifies the requested scope, numbers retained matches consecutively,
+and keeps the original index as `providerRank` in the result details.
+Searches may return fewer results than the requested `limit`.
+
+`readTop` opens up to three results and selects excerpts around query terms.
+Excerpts omit HTML infobox rows and common ancillary sections. Each source has
+a 2,200 UTF-16 code unit limit and the excerpts share a 4,800-unit limit in
+total. A direct excerpt includes the final URL. Read longer passages with
+`fetch_webpage`.
+
 ### `lookup_web_archive`
 
 Supply up to 50 public URLs and optionally a `date` in `YYYY-MM-DD` form.
@@ -253,6 +282,8 @@ node bin/ai-mode-search.ts extract_webpage_snippets --url "https://example.com" 
 node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
 node bin/ai-mode-search.ts fetch_webpage --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY" --archive only
 node bin/ai-mode-search.ts render_webpage --url https://quotes.toscrape.com/js/
+node bin/ai-mode-search.ts web_search --query "progressive web apps" --site web.dev --read-top 2
+node bin/ai-mode-search.ts web_search --kind images --query "Lake District reservoir"
 node bin/ai-mode-search.ts lookup_web_archive --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY"
 ```
 

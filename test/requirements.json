@@ -134,6 +134,11 @@
       "id": "ARCHIVE-LOOKUP",
       "contract": "Archive fallback only follows HTTP 404 or 410, replay preserves capture provenance, and bulk lookup distinguishes missing captures from errors.",
       "tests": ["retrieval.test.ts"]
+    },
+    {
+      "id": "RANKED-SEARCH",
+      "contract": "Preserve rank order within a provider, reject unrelated hits, enforce domain and date bounds, and limit directly attributed excerpts.",
+      "tests": ["ranked-search.test.ts", "duckduckgo-web.test.ts", "google-news.test.ts", "ranked-excerpts.test.ts"]
     }
   ]
 }

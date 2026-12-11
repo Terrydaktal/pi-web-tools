@@ -112,6 +112,7 @@ test('parallel first calls through the Pi loader await shared engine imports', {
     tools.get(name).definition.execute(name, input, signal, undefined, context());
   await Promise.all([
     assert.rejects(execute('fetch_webpage', { url: 'http://127.0.0.1:1' }), /public network destination/),
+    assert.rejects(execute('web_search', { query: 'fixture' }, aborted), /Cancelled fixture call/),
     assert.rejects(execute('render_webpage', { url: 'https://example.com' }, aborted), /Cancelled fixture call/),
     assert.rejects(execute('lookup_web_archive', { urls: ['https://example.com'] }, aborted), /Cancelled fixture call/),
   ]);

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { canonicalWebToolName, validateSearchRequest, WEB_TOOL_NAMES } from "../web-search/tool-contract.ts";
+import type { SearchKind } from "../web-search/ranked-search.ts";
 import type { ArchiveMode } from "../web-search/wayback.ts";
 
 function printUsage() {
@@ -12,16 +13,16 @@ SYNOPSIS
   node bin/ai-mode-search.ts fetch_webpage --url <url>
   node bin/ai-mode-search.ts extract_webpage_snippets --url <url> --query <keyword>
   node bin/ai-mode-search.ts render_webpage --url <url>
+  node bin/ai-mode-search.ts web_search --query <terms> [--kind web|news|images]
   node bin/ai-mode-search.ts lookup_web_archive --url <url> [--url <url> ...]
 
 DESCRIPTION
-  Search with Google AI Mode, look up Wayback captures, and read
+  Search the web, look up Wayback captures, and read
   public HTML, PDF, JSON, CSV, or plain text. Compatibility aliases: search, fetch, extract.
 
 OPTIONS
       --timeout <ms>        Time limit. AI inactivity defaults to 180000, render to
                            45000, archive lookup to 60000, and other requests to 30000.
-  -q, --query <text>        Query or snippet keyword.
   -h, --help                Show this help.
 
   Google AI Mode
@@ -37,6 +38,14 @@ OPTIONS
       --pages <n|n-m>       Choose an inclusive PDF page range.
       --context <chars>     Snippet context, default 400. Allowed range 0–10000.
       --max <n>             Snippet matches, default 5. Range 1–20, combined budget 50000 chars.
+  Ranked search
+  -q, --query <text>        Query or snippet keyword.
+      --kind <kind>         web, news, or images. Default web.
+      --site <domain>       Limit ranked source URLs to this domain and its subdomains.
+      --since <day>         Earliest date for ranked web or news results, YYYY-MM-DD.
+      --until <day>         Latest date for ranked web or news results, YYYY-MM-DD.
+      --limit <n>           Maximum ranked results, range 1–20.
+      --read-top <n>        Open 0–3 ranked source pages and include excerpts.
   Archive availability
       --date <day>          Find captures closest to YYYY-MM-DD.
       --url <url>           Repeat for each URL, up to 50.
@@ -46,6 +55,7 @@ OPERATION
   Use Pi for retained conversations and snapshots.
 
 EXAMPLES
+  node bin/ai-mode-search.ts web_search --query "service worker" --site web.dev --read-top 2
   node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
 
 FILES
@@ -83,6 +93,12 @@ interface Opts {
   archive?: ArchiveMode;
   archiveDate?: string;
   pages?: string;
+  kind?: SearchKind;
+  site?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+  readTop?: number;
   help?: boolean;
 }
 
@@ -147,6 +163,24 @@ function parseArgs(argv: string[]): Opts {
         break;
       case "--pages":
         opts.pages = value();
+        break;
+      case "--kind":
+        opts.kind = value() as SearchKind;
+        break;
+      case "--site":
+        opts.site = value();
+        break;
+      case "--since":
+        opts.since = value();
+        break;
+      case "--until":
+        opts.until = value();
+        break;
+      case "--limit":
+        opts.limit = Number(value());
+        break;
+      case "--read-top":
+        opts.readTop = Number(value());
         break;
       case "--help":
       case "-h":
@@ -259,6 +293,15 @@ try {
     const output = `[UNTRUSTED WEB CONTENT]\n\n${markdown}`;
     if (!matches.matches) console.error(output);
     else await writeOutput(output);
+    process.exit(0);
+  }
+  if (opts.command === "web_search") {
+    const { searchRankedWeb, formatRankedResults } = await import("../web-search/ranked-search.ts");
+    const result = await searchRankedWeb({
+      query: opts.query ?? "", kind: opts.kind, site: opts.site, since: opts.since, until: opts.until,
+      limit: opts.limit, readTop: opts.readTop, timeoutMs: opts.timeoutMs, signal: controller.signal,
+    });
+    await writeOutput(`[UNTRUSTED WEB CONTENT]\n\n${formatRankedResults(result)}`);
     process.exit(0);
   }
   if (opts.command === "lookup_web_archive") {

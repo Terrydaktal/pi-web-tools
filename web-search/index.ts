@@ -1,4 +1,4 @@
-/** Pi adapters for Google AI Mode and public document retrieval. */
+/** Pi adapters for Google AI Mode, ranked search, and public document retrieval. */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -11,7 +11,7 @@ import { Type } from "typebox";
 import { PageSnapshots, type PageSnapshot } from "./page-snapshots.ts";
 import { saveOriginalWebOutput } from "./output-files.ts";
 import {
-  canonicalWebToolName, MAX_ARCHIVE_URLS,
+  canonicalWebToolName, MAX_ARCHIVE_URLS, SEARCH_KINDS,
   WEB_TOOL_NAMES, searchOwnerId, validateSearchRequest, type SearchRequest,
 } from "./tool-contract.ts";
 import type { DocumentOptions } from "./web-document.ts";
@@ -47,6 +47,7 @@ const loadPublicPage = lazyEngine(() => import("./public-page.ts"));
 const loadWebpage = lazyEngine(() => import("./webpage.ts"));
 const loadDocument = lazyEngine(() => import("./web-document.ts"));
 const loadRenderer = lazyEngine(() => import("./render-page.ts"));
+const loadRankedSearch = lazyEngine(() => import("./ranked-search.ts"));
 const loadWayback = lazyEngine(() => import("./wayback.ts"));
 let disposeAimodeConversations: typeof import("./aimode.ts").disposeAimodeConversations | undefined;
 
@@ -135,7 +136,7 @@ export default function registerWebSearch(pi: ExtensionAPI,
       "Search the public web with Google AI Mode to discover sources or research current information. A completed turn returns Google's generated answer, sometimes with source links, or a list of web results. The returned conversationId supports follow-ups in this Pi chat.",
     promptSnippet: "Discover public web sources and research current questions with Google AI Mode",
     promptGuidelines: [
-      "Use google_ai_search to find public sources. To quote or attribute a claim, open the source with fetch_webpage or extract_webpage_snippets.",
+      "Use google_ai_search to find public sources. To quote or attribute a claim, open the source with fetch_webpage or extract_webpage_snippets. Use web_search for ranked results with domain and date filters.",
       "For a pending turn, resume with conversationId alone and wait for completion before using the answer. The same call retrieves the latest result of a completed turn.",
       "A links-only response triggers one automatic retry in a fresh tab. A freshConversation notice means earlier turns are unavailable in that tab. After a final links_only result, make any followUp self-contained because it starts a fresh tab.",
       "Use the latest conversationId for a follow-up. Handles belong to this Pi chat and can expire or be evicted. Surface a handle error when continuity matters, and close a conversation when finished with it.",
@@ -303,6 +304,32 @@ export default function registerWebSearch(pi: ExtensionAPI,
         },
       });
       return pageResult(page, retainPage(page, ctx, currentSession), elapsedMs);
+    },
+  });
+
+  pi.registerTool({
+    name: "web_search",
+    label: "Web Search",
+    description: "Return ranked public web, news, or image results with source links. Filter by domain and, for web or news, by date. Optionally read bounded excerpts from the top three source pages.",
+    promptSnippet: "Find ranked web, news, or image results with optional source excerpts",
+    promptGuidelines: [
+      "Use web_search for ranked sources, domain filters, news, and images. Use google_ai_search for synthesized answers to natural-language questions.",
+      "Set readTop to get excerpts directly from a few source pages in the same call. Use fetch_webpage for other sources or more context.",
+    ],
+    parameters: Type.Object({
+      query: Type.String({ description: "Search terms, up to 2048 UTF-8 bytes." }),
+      kind: Type.Optional(Type.Union(SEARCH_KINDS.map(kind => Type.Literal(kind)))),
+      site: Type.Optional(Type.String({ description: "Limit source URLs to this domain and its subdomains." })),
+      since: Type.Optional(Type.String({ description: "Inclusive earliest result date (YYYY-MM-DD) for web or news." })),
+      until: Type.Optional(Type.String({ description: "Inclusive latest result date (YYYY-MM-DD) for web or news." })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+      readTop: Type.Optional(Type.Integer({ minimum: 0, maximum: 3, description: "Fetch this many top source pages for excerpts of up to 2,200 UTF-16 code units each and 4,800 total." })),
+    }, { additionalProperties: false }),
+    async execute(_toolCallId, params, signal) {
+      const { searchRankedWeb, formatRankedResults } = await loadRankedSearch();
+      const result = await searchRankedWeb({ ...params, signal });
+      const { output, ...coverage } = await renderWebOutput("search", formatRankedResults(result));
+      return { content: [{ type: "text", text: output }], details: { ...result, ...coverage } };
     },
   });
 
