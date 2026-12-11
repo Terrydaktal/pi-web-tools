@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { PublicHttpError } from "../web-search/public-page.ts";
-import { formatScholarlyResults, searchScholarly, type ScholarTransport } from "../web-search/scholarly-search.ts";
-import { SCHOLAR_PROVIDERS } from "../web-search/tool-contract.ts";
+import { PublicHttpError } from "../web-tools/public-page.ts";
+import { formatScholarlyResults, searchScholarly, type ScholarTransport } from "../web-tools/scholarly-search.ts";
+import { SCHOLAR_PROVIDERS } from "../web-tools/tool-contract.ts";
 
 function unpaywallEmail(t: TestContext, email?: string) {
   const previous = process.env.UNPAYWALL_EMAIL;

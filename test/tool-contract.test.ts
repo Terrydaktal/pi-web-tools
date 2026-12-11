@@ -12,7 +12,7 @@ import CDP from 'chrome-remote-interface';
 import {
   canonicalWebToolName, WEB_TOOL_NAMES, searchOwnerId, validateSearchRequest,
   MAX_SEARCH_QUERY_BYTES, MAX_SEARCH_FOLLOW_UP_BYTES,
-} from '../web-search/tool-contract.ts';
+} from '../web-tools/tool-contract.ts';
 
 const handle = 'synthetic_handle_0123456789';
 const context = (id = 'synthetic-session', file = '/synthetic/session.jsonl') => ({
@@ -41,7 +41,7 @@ test('search ownership is stable across reconstructed contexts and module reload
   const owner = searchOwnerId(context());
   assert.match(owner, /^[a-f0-9]{64}$/);
   assert.equal(searchOwnerId(context()), owner);
-  const reloaded = await import('../web-search/tool-contract.ts?synthetic-reload=1');
+  const reloaded = await import('../web-tools/tool-contract.ts?synthetic-reload=1');
   assert.equal(reloaded.searchOwnerId(context()), owner);
   assert.notEqual(searchOwnerId(context('another-session')), owner);
   assert.notEqual(searchOwnerId(context('synthetic-session', '/synthetic/another.jsonl')), owner);
@@ -124,7 +124,7 @@ test('session start advertises canonical web tools and migrates restored alias s
 }, async () => {
   const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
   const root = new URL('../', import.meta.url).pathname;
-  const loaded = await loadExtensions([join(root, 'web-search/index.ts')], root);
+  const loaded = await loadExtensions([join(root, 'web-tools/index.ts')], root);
   assert.deepEqual(loaded.errors, []);
   const handlers = loaded.extensions[0].handlers.get('session_start');
   assert.equal(handlers.length, 1);
@@ -152,7 +152,7 @@ test('installed Pi loader exposes the continuation contract and rejects bad call
 }, async () => {
   const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
   const root = new URL('../', import.meta.url).pathname;
-  const loaded = await loadExtensions([join(root, 'web-search/index.ts')], root);
+  const loaded = await loadExtensions([join(root, 'web-tools/index.ts')], root);
   assert.deepEqual(loaded.errors, []);
   const tools = loaded.extensions[0].tools;
   assertWebToolRegistration(tools);
@@ -350,7 +350,7 @@ test('installed host Pi tool resumes and follows up in its retained localhost co
       AI_MODE_SKIP_LOGIN_CHECK: '1', AI_MODE_INCLUDE_SOURCES: '0' });
     const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
     const root = new URL('../', import.meta.url).pathname;
-    const loaded = await loadExtensions([join(root, 'web-search/index.ts')], root);
+    const loaded = await loadExtensions([join(root, 'web-tools/index.ts')], root);
     assert.deepEqual(loaded.errors, []);
     tool = loaded.extensions[0].tools.get('google_ai_search').definition;
     assertWebToolRegistration(loaded.extensions[0].tools);

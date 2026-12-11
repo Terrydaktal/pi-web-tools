@@ -5,8 +5,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fetchPageHtml } from '../web-search/aimode.ts';
-import { WEB_TOOL_NAMES } from '../web-search/tool-contract.ts';
+import { fetchPageHtml } from '../web-tools/aimode.ts';
+import { WEB_TOOL_NAMES } from '../web-tools/tool-contract.ts';
 import { createBrowserFixture } from './fixtures/browser-fixture.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -69,7 +69,7 @@ browserTest('AI Mode, fetch, and snippet tools work through the installed Pi ext
   Object.assign(process.env, { CHROME_REMOTE_DEBUGGING_PORT: String(fixture.port), AI_MODE_URL: `${fixture.origin}/ai`, AI_MODE_SKIP_LOGIN_CHECK: '1', AI_MODE_INCLUDE_SOURCES: '0' });
   try {
     const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
-    const runtime = join(root, 'web-search/index.ts');
+    const runtime = join(root, 'web-tools/index.ts');
     const defaults = await loadExtensions([runtime], root);
     assert.deepEqual(defaults.errors, []);
     await assert.rejects(defaults.extensions[0].tools.get('fetch_webpage').definition.execute('private',
@@ -79,7 +79,7 @@ browserTest('AI Mode, fetch, and snippet tools work through the installed Pi ext
     const fixtureDir = await mkdtemp(join(tmpdir(), 'web-loader-fixture-'));
     t.after(() => rm(fixtureDir, { recursive: true, force: true }));
     const wrapper = join(fixtureDir, 'extension.mjs');
-    const engine = join(root, 'web-search/aimode.ts');
+    const engine = join(root, 'web-tools/aimode.ts');
     await writeFile(wrapper, `
       import register from ${JSON.stringify(runtime)};
       import { fetchPageHtml } from ${JSON.stringify(engine)};

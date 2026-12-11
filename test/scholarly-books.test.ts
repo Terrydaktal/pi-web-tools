@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openLibrary } from "../web-search/scholarly-books.ts";
-import type { ScholarTransport } from "../web-search/scholarly-search.ts";
+import { openLibrary } from "../web-tools/scholarly-books.ts";
+import type { ScholarTransport } from "../web-tools/scholarly-search.ts";
 
 test("Open Library links public items only when the returned edition is public", async () => {
   const query = 'title:"Fonetyka i fonologia"';

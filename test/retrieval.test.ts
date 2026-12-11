@@ -3,10 +3,10 @@ import { spawnSync } from "node:child_process";
 import { createServer, request } from "node:http";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { startPublicBrowserProxy } from "../web-search/browser/public-proxy.ts";
-import { fetchPublicResource, PublicHttpError } from "../web-search/public-page.ts";
-import { fetchWebDocument, formatDocument } from "../web-search/web-document.ts";
-import { findWaybackCapture, lookupWebArchive, waybackCapture } from "../web-search/wayback.ts";
+import { startPublicBrowserProxy } from "../web-tools/browser/public-proxy.ts";
+import { fetchPublicResource, PublicHttpError } from "../web-tools/public-page.ts";
+import { fetchWebDocument, formatDocument } from "../web-tools/web-document.ts";
+import { findWaybackCapture, lookupWebArchive, waybackCapture } from "../web-tools/wayback.ts";
 
 function transport(contentType: string, data: string | Buffer): typeof fetchPublicResource {
   return options => fetchPublicResource(options, {

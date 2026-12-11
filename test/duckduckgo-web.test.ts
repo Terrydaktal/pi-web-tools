@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { searchDuckDuckGoWeb } from "../web-search/duckduckgo-web.ts";
-import type { fetchPublicResource } from "../web-search/public-page.ts";
+import { searchDuckDuckGoWeb } from "../web-tools/duckduckgo-web.ts";
+import type { fetchPublicResource } from "../web-tools/public-page.ts";
 
 function response(text: string, url: string) {
   return { body: Buffer.from(text), contentType: "text/html", mediaType: "text/html", finalUrl: url, elapsedMs: 0 };

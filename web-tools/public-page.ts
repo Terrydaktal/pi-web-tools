@@ -90,7 +90,7 @@ const openPublicPage: Open = (url, addresses, signal, headers) => new Promise((r
   const send = url.protocol === "https:" ? requestHttps : requestHttp;
   const request = send(url, {
     signal, agent: false,
-    headers: { "user-agent": "pi-web-search/0.2", "accept-encoding": "gzip, deflate, br", ...headers },
+    headers: { "user-agent": "pi-web-tools/0.2", "accept-encoding": "gzip, deflate, br", ...headers },
     lookup: pinnedLookup(addresses),
   }, resolve);
   request.once("error", reject);

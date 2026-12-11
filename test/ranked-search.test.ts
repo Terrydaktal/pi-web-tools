@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRankedResults, searchRankedWeb } from "../web-search/ranked-search.ts";
-import { fetchPublicResource, PublicHttpError } from "../web-search/public-page.ts";
-import { searchScholarly } from "../web-search/scholarly-search.ts";
+import { formatRankedResults, searchRankedWeb } from "../web-tools/ranked-search.ts";
+import { fetchPublicResource, PublicHttpError } from "../web-tools/public-page.ts";
+import { searchScholarly } from "../web-tools/scholarly-search.ts";
 
 function resource(text: string, url: string, mediaType = "application/xml") {
   return { body: Buffer.from(text), contentType: mediaType, mediaType, finalUrl: url, elapsedMs: 0 };

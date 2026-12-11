@@ -1,4 +1,4 @@
-# pi-web-search
+# pi-web-tools
 
 Pi extension for ranked web, news, image, and scholarly search, Google AI Mode,
 public document retrieval, JavaScript rendering, and Wayback recovery.
@@ -20,7 +20,7 @@ display backend and feature flags. For example, `google-chrome-stable` reads
 `~/.config/chrome-flags.conf`, so a configured X11/Xwayland backend is respected
 even when the desktop session uses Wayland.
 
-Browser launch and process ownership use the local helpers in `web-search/browser/`.
+Browser launch and process ownership use the local helpers in `web-tools/browser/`.
 The launcher stops Chrome and its helpers on failed startup; ready browsers
 remain available between Pi sessions. Startup stderr is capped in
 `<user-data-dir>/chatbot-launch.log`. No sibling checkout is required.
@@ -34,9 +34,10 @@ browser with a public-destination proxy.
 
 ```text
 index.ts              Standalone Pi entrypoint
-web-search/           CDP search, public retrieval, extractors, and provider adapters
+web-tools/            CDP search, public retrieval, extractors, and provider adapters
   browser/            Browser launcher, process guard, and renderer proxy
-bin/ai-mode-search.ts  Standalone CLI
+web-search            Compatibility symlink used by the Opsec packager
+bin/pi-web-tools.ts   Standalone CLI
 test/                 Browser, CLI, and Pi integration fixtures
 docs/                 Reconstructed source provenance and split history
 ```
@@ -297,31 +298,34 @@ into Pi's extensions directory:
 
 ```sh
 mkdir -p "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
-ln -s "$PWD" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-web-search"
+ln -s "$PWD" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-web-tools"
 ```
 
-Reload Pi after installing to register the tools above. Run `npm test` to verify it.
+If upgrading from `pi-web-search`, replace the old extension symlink with the new
+one so Pi discovers a single copy. Reload Pi after installing to register the
+tools above. Run `npm test` to verify it.
 
 ## Standalone CLI
 
 Test the engine without Pi:
 
 ```bash
-node bin/ai-mode-search.ts google_ai_search --query "What is the capital of France?"
-node bin/ai-mode-search.ts google_ai_search --query "When is Astra released?" --follow-up "Now dig for leaks and prediction-market data."
-node bin/ai-mode-search.ts fetch_webpage --url "https://example.com"
-node bin/ai-mode-search.ts extract_webpage_snippets --url "https://example.com" --query "phrase" --context 80
-node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
-node bin/ai-mode-search.ts fetch_webpage --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY" --archive only
-node bin/ai-mode-search.ts render_webpage --url https://quotes.toscrape.com/js/
-node bin/ai-mode-search.ts web_search --query "progressive web apps" --site web.dev --read-top 2
-node bin/ai-mode-search.ts web_search --kind images --query "Lake District reservoir"
-node bin/ai-mode-search.ts scholarly_search --query "digital cognitive behavioral therapy"
-node bin/ai-mode-search.ts scholarly_search --provider pubmed --query "digital cognitive behavioral therapy"
-node bin/ai-mode-search.ts lookup_web_archive --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY"
+node bin/pi-web-tools.ts google_ai_search --query "What is the capital of France?"
+node bin/pi-web-tools.ts google_ai_search --query "When is Astra released?" --follow-up "Now dig for leaks and prediction-market data."
+node bin/pi-web-tools.ts fetch_webpage --url "https://example.com"
+node bin/pi-web-tools.ts extract_webpage_snippets --url "https://example.com" --query "phrase" --context 80
+node bin/pi-web-tools.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
+node bin/pi-web-tools.ts fetch_webpage --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY" --archive only
+node bin/pi-web-tools.ts render_webpage --url https://quotes.toscrape.com/js/
+node bin/pi-web-tools.ts web_search --query "progressive web apps" --site web.dev --read-top 2
+node bin/pi-web-tools.ts web_search --kind images --query "Lake District reservoir"
+node bin/pi-web-tools.ts scholarly_search --query "digital cognitive behavioral therapy"
+node bin/pi-web-tools.ts scholarly_search --provider pubmed --query "digital cognitive behavioral therapy"
+node bin/pi-web-tools.ts lookup_web_archive --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY"
 ```
 
-Progress goes to stderr and the result goes to stdout.
+Progress goes to stderr and the result goes to stdout. Existing scripts can
+still invoke `bin/ai-mode-search.ts`.
 
 ## Configuration
 

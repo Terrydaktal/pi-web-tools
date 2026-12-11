@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import CDP from 'chrome-remote-interface';
-import { disposeAimodeConversations, runAimodeQuery } from '../../web-search/aimode.ts';
+import { disposeAimodeConversations, runAimodeQuery } from '../../web-tools/aimode.ts';
 
 export function createBrowserFixture() {
   const chromePath = process.env.CHROME_TEST_BINARY || '/usr/bin/google-chrome-stable';

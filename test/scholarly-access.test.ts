@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PublicHttpError } from "../web-search/public-page.ts";
-import { unpaywallAccess } from "../web-search/scholarly-access.ts";
-import type { ScholarTransport } from "../web-search/scholarly-search.ts";
+import { PublicHttpError } from "../web-tools/public-page.ts";
+import { unpaywallAccess } from "../web-tools/scholarly-access.ts";
+import type { ScholarTransport } from "../web-tools/scholarly-search.ts";
 
 const doi = "10.1234/part?chapter#1";
 const email = "researcher+tools@example.org";

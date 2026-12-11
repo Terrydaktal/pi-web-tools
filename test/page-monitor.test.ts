@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { PageMonitor, waitForContent } from '../web-search/page-loading.ts';
+import { PageMonitor, waitForContent } from '../web-tools/page-loading.ts';
 
 const searchPage = 'https://www.bing.com/search?q=library+hours';
 const relatedSearches = 'https://www.bing.com/asyncBOPMRS';

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test, type TestContext } from 'node:test';
-import { fetchPageHtml } from '../web-search/aimode.ts';
+import { fetchPageHtml } from '../web-tools/aimode.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -88,7 +88,7 @@ createServer((request, response) => {
   }
 }).listen(port, '127.0.0.1');
 `);
-  const engineUrl = new URL('../web-search/aimode.ts', import.meta.url).href;
+  const engineUrl = new URL('../web-tools/aimode.ts', import.meta.url).href;
   const parentPath = join(options.dir, 'parent.mjs');
   await writeFile(parentPath, `
 import { fetchPageHtml } from ${JSON.stringify(engineUrl)};

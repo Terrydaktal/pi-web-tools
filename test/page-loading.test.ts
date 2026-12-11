@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import CDP from 'chrome-remote-interface';
-import { fetchPageHtml, disposeAimodeConversations } from '../web-search/aimode.ts';
-import { launchPublicBrowser } from '../web-search/browser/browser-launcher.cjs';
-import { startPublicBrowserProxy } from '../web-search/browser/public-proxy.ts';
+import { fetchPageHtml, disposeAimodeConversations } from '../web-tools/aimode.ts';
+import { launchPublicBrowser } from '../web-tools/browser/browser-launcher.cjs';
+import { startPublicBrowserProxy } from '../web-tools/browser/public-proxy.ts';
 import { createBrowserFixture } from './fixtures/browser-fixture.ts';
 
 const fixture = createBrowserFixture();

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { fetchPublicPage, publicPageUrl, resolvePublicPage } from "../web-search/public-page.ts";
-import { extractMainContent } from "../web-search/webpage.ts";
-import { MAX_PAGE_HTML_BYTES } from "../web-search/page-limits.ts";
+import { fetchPublicPage, publicPageUrl, resolvePublicPage } from "../web-tools/public-page.ts";
+import { extractMainContent } from "../web-tools/webpage.ts";
+import { MAX_PAGE_HTML_BYTES } from "../web-tools/page-limits.ts";
 
 const publicAddress = { address: "8.8.8.8", family: 4 };
 const body = (chunks: Buffer[], headers: Record<string, string> = {}, statusCode = 200) =>

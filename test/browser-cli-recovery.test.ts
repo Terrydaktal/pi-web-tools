@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import CDP from 'chrome-remote-interface';
-import { disposeAimodeConversations } from '../web-search/aimode.ts';
+import { disposeAimodeConversations } from '../web-tools/aimode.ts';
 import { createBrowserFixture } from './fixtures/browser-fixture.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -94,7 +94,7 @@ browserTest('one-shot CLI labels web results and closes its tab after success an
   const pageIds = async () => new Set((await CDP.List({ port: fixture.port })).filter((tab: any) => tab.type === 'page').map((tab: any) => tab.id));
   const initialTabs = await pageIds();
   const runCli = (args: string[]) => promisify(execFile)(process.execPath, [
-    join(root, 'bin/ai-mode-search.ts'), 'google_ai_search', '--port', String(fixture.port),
+    join(root, 'bin/pi-web-tools.ts'), 'google_ai_search', '--port', String(fixture.port),
     '--no-launch', '--skip-login-check', '--no-sources', ...args,
   ], {
     env: { ...process.env, AI_MODE_URL: `${fixture.origin}/ai`, CHROME_REMOTE_DEBUGGING_HOST: '127.0.0.1',

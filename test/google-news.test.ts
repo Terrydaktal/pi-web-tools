@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { searchGoogleNews } from "../web-search/google-news.ts";
-import type { fetchPublicResource } from "../web-search/public-page.ts";
+import { searchGoogleNews } from "../web-tools/google-news.ts";
+import type { fetchPublicResource } from "../web-tools/public-page.ts";
 
 test("Google News sends historical bounds and keeps the article link distinct from the publisher URL", async () => {
   const article = "https://news.google.com/rss/articles/opaque?oc=5";

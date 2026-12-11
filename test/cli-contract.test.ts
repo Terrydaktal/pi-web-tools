@@ -3,10 +3,10 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { WEB_TOOL_NAMES } from '../web-search/tool-contract.ts';
+import { WEB_TOOL_NAMES } from '../web-tools/tool-contract.ts';
 
 const execute = promisify(execFile);
-const cli = fileURLToPath(new URL('../bin/ai-mode-search.ts', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/pi-web-tools.ts', import.meta.url));
 
 test('CLI rejects unsafe extraction arguments before contacting a browser', async () => {
   for (const limits of [['--context', '-1'], ['--max', '0'], ['--max', 'NaN'],
@@ -32,10 +32,12 @@ test('CLI enforces Unicode search byte limits without browser work', async () =>
 
 test('CLI help states one-shot continuity and extraction budgets', async () => {
   const result = await execute(process.execPath, [cli, '--help']);
+  const legacyCli = fileURLToPath(new URL('../bin/ai-mode-search.ts', import.meta.url));
+  assert.deepEqual(await execute(process.execPath, [legacyCli, '--help']), result);
   assert.match(result.stdout, /conversations close on exit/);
   assert.match(result.stdout, /50000 chars/);
   for (const name of WEB_TOOL_NAMES) {
-    assert.match(result.stdout, new RegExp(`bin/ai-mode-search\\.ts ${name} `));
+    assert.match(result.stdout, new RegExp(`bin/pi-web-tools\\.ts ${name} `));
   }
   assert.match(result.stdout, /Compatibility aliases: search, fetch, extract/);
 });

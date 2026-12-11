@@ -52,7 +52,7 @@ const loadScholarlySearch = lazyEngine(() => import("./scholarly-search.ts"));
 const loadWayback = lazyEngine(() => import("./wayback.ts"));
 let disposeAimodeConversations: typeof import("./aimode.ts").disposeAimodeConversations | undefined;
 
-export default function registerWebSearch(pi: ExtensionAPI,
+export default function registerWebTools(pi: ExtensionAPI,
   { fetchPage }: { fetchPage?: typeof import("./public-page.ts").fetchPublicPage } = {}) {
   if (pi && typeof pi === "object") {
     if (registeredWebSearch.has(pi)) return;

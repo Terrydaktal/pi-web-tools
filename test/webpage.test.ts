@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractMainContent, extractWindows, findSnippetMatches, PageSnapshots, validateExtractLimits, EXTRACT_MAX_OUTPUT_CHARS } from '../web-search/webpage.ts';
+import { extractMainContent, extractWindows, findSnippetMatches, PageSnapshots, validateExtractLimits, EXTRACT_MAX_OUTPUT_CHARS } from '../web-tools/webpage.ts';
 
 test('a relative document base applies to both relative and root links', () => {
   const result = extractMainContent('<head><base href="../refs/"></head><main><p>Read <a href="study">the study</a> and <a href="/appendix#x">its appendix</a>.</p></main>', 'https://example.invalid/v2/posts/final');

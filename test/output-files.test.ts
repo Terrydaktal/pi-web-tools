@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { saveFullOutput } from '../web-search/output-files.ts';
+import { saveFullOutput } from '../web-tools/output-files.ts';
 
 test('full output uses a private directory and owner-only file even with a permissive umask', async () => {
   const previousMask = process.umask(0);

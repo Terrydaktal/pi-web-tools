@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRankedResults, searchRankedWeb } from "../web-search/ranked-search.ts";
-import type { fetchPublicResource } from "../web-search/public-page.ts";
-import { htmlDocument } from "../web-search/web-document.ts";
+import { formatRankedResults, searchRankedWeb } from "../web-tools/ranked-search.ts";
+import type { fetchPublicResource } from "../web-tools/public-page.ts";
+import { htmlDocument } from "../web-tools/web-document.ts";
 
 const fetchResource: typeof fetchPublicResource = async ({ url }) => {
   const entries = [1, 2, 3, 4].map(i =>
