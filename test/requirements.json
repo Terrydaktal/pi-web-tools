@@ -144,6 +144,11 @@
       "id": "SCHOLARLY-PUBLICATION-FIELDS",
       "contract": "Search Crossref, arXiv, Semantic Scholar, or PubMed individually and preserve returned publication dates, abstracts, identifiers, and PDF links when available.",
       "tests": ["ranked-search.test.ts"]
+    },
+    {
+      "id": "SCHOLARLY-PROVIDERS-AND-ACCESS",
+      "contract": "Merge duplicate scholarly records across providers, retain partial results when providers fail, and distinguish empty indexes from errors. Retry an empty automatic source once for a title and author query, label title-only records, and report publisher PDFs, ebook availability, and bounded open-access enrichment.",
+      "tests": ["scholarly-search.test.ts", "scholarly-books.test.ts", "scholarly-access.test.ts"]
     }
   ]
 }

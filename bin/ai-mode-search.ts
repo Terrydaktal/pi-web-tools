@@ -48,7 +48,7 @@ OPTIONS
       --until <day>         Latest date for ranked web or news results, YYYY-MM-DD.
       --limit <n>           Maximum ranked or scholarly results, range 1–20.
       --read-top <n>        Open 0–3 ranked source pages and include excerpts.
-      --provider <name>     Scholarly index. Default crossref.
+      --provider <name>     Search one scholarly index.
                            ${SCHOLAR_PROVIDERS.join(", ")}.
   Archive availability
       --date <day>          Find captures closest to YYYY-MM-DD.
@@ -57,11 +57,16 @@ OPTIONS
 OPERATION
   Progress goes to stderr and results go to stdout. CLI conversations close on exit.
   Use Pi for retained conversations and snapshots.
-  Scholarly search queries one index per request. Use --provider to select the index.
+  Scholarly search queries all providers concurrently by default. It merges and
+  deduplicates results and reports provider errors alongside available records.
+  A bare DOI goes to Crossref. Native arXiv field queries, such as ti:LoRA, go to arXiv.
+  Open Library includes Internet Archive reading and lending availability when reported.
+  Crossref's deposited PDF links may require a subscription. Set UNPAYWALL_EMAIL to
+  look up open-access status and PDF locations for a limited number of DOI results.
 
 EXAMPLES
   node bin/ai-mode-search.ts web_search --query "service worker" --site web.dev --read-top 2
-  node bin/ai-mode-search.ts scholarly_search --provider pubmed --query "digital cognitive behavioral therapy"
+  node bin/ai-mode-search.ts scholarly_search --query "digital cognitive behavioral therapy"
   node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
 
 FILES

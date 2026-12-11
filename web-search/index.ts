@@ -337,16 +337,18 @@ export default function registerWebSearch(pi: ExtensionAPI,
   pi.registerTool({
     name: "scholarly_search",
     label: "Scholarly Search",
-    description: "Find papers in Crossref, arXiv, Semantic Scholar, or PubMed. Returns publication metadata, abstracts, identifiers, and access links when available.",
-    promptSnippet: "Find scholarly papers, abstracts, and publication identifiers",
+    description: "Find papers and books across Crossref, arXiv, Semantic Scholar, PubMed, and Open Library. Returns merged records with publication metadata, abstracts, identifiers, and access links when available, plus provider errors.",
+    promptSnippet: "Find scholarly papers, books, abstracts, and publication identifiers",
     promptGuidelines: [
-      "Crossref is the default for general scholarly searches and DOI lookups. Choose arXiv for preprints, Semantic Scholar for paper discovery, or PubMed for biomedical literature.",
+      "Omit provider for broad searches. A bare DOI goes to Crossref, and native arXiv field queries such as ti:LoRA go to arXiv.",
+      "Set provider to search a single index. Use PubMed for biomedical literature and Open Library for books and Internet Archive availability.",
+      "Crossref PDF links come from deposited metadata and may require a subscription. When configured, Unpaywall can add open-access status and PDF links for DOI results.",
       "Open a paper's source or PDF to verify claims that need more context than the abstract.",
     ],
     parameters: Type.Object({
-      query: Type.String({ description: "Paper title, topic, DOI, or native provider query." }),
+      query: Type.String({ description: "Paper or book title, topic, DOI, or native provider query." }),
       provider: Type.Optional(Type.Union(SCHOLAR_PROVIDERS.map(provider => Type.Literal(provider)), {
-        description: "Scholarly index to search. Defaults to Crossref.",
+        description: "Search only this provider. Omit for automatic DOI and arXiv routing or a search across all providers.",
       })),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
     }, { additionalProperties: false }),

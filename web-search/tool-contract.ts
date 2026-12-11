@@ -5,7 +5,7 @@ export const WEB_TOOL_NAMES = [
   'web_search', 'scholarly_search', 'lookup_web_archive',
 ] as const;
 export const SEARCH_KINDS = ['web', 'news', 'images'] as const;
-export const SCHOLAR_PROVIDERS = ['crossref', 'arxiv', 'semantic_scholar', 'pubmed'] as const;
+export const SCHOLAR_PROVIDERS = ['crossref', 'arxiv', 'semantic_scholar', 'pubmed', 'open_library'] as const;
 export const MAX_ARCHIVE_URLS = 50;
 
 /** Translate restored tool selections without changing saved chat history. */

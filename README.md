@@ -6,7 +6,7 @@ public document retrieval, JavaScript rendering, and Wayback recovery.
 | Tool | Use |
 | --- | --- |
 | `web_search` | Ranked web, news, or image results with optional excerpts read from the source pages |
-| `scholarly_search` | Papers from Crossref, arXiv, Semantic Scholar, or PubMed |
+| `scholarly_search` | Papers and books from Crossref, arXiv, Semantic Scholar, PubMed, and Open Library |
 | `google_ai_search` | Google AI Mode answers, source links, and follow-up conversations |
 | `fetch_webpage` | Public HTML and its metadata, text PDFs, JSON, CSV, and plain text |
 | `render_webpage` | Public pages whose content appears after JavaScript runs |
@@ -241,21 +241,34 @@ total. A direct excerpt includes the final URL. Read longer passages with
 
 ### `scholarly_search`
 
-Searches Crossref by default. Supply a title or topic for a bibliographic
-search, or a bare DOI for an exact Crossref lookup. Set an optional `limit`
-from 1 to 20. Records include publication dates, authors, identifiers,
-abstracts, and links when the selected provider supplies them.
+Title and topic searches query all five providers concurrently by default.
+The tool merges duplicate records and reports which providers it searched,
+including any provider errors alongside results from successful searches.
+A bare DOI goes directly to Crossref for an exact lookup, and native arXiv
+field queries such as `ti:LoRA` go directly to arXiv.
+For a title and author query, an empty index can retry once using just the title.
+Quote the title to mark its boundary, as in `"Fonetyka i fonologia" Dukiewicz Sawicka`.
+The output shows the retry query and providers and labels records found only on
+retry. Original-query results take priority when the title match is comparable.
+Explicit provider selections use the supplied query.
 
-- `crossref` searches bibliographic metadata or looks up a DOI.
+Set an optional `limit` from 1 to 20 for the final results. Records include
+authors, publication dates, identifiers, abstracts, and PDF links when
+available. Set `provider` to search a single index.
+
+- `crossref` searches bibliographic metadata or looks up a DOI. PDF links in
+  the deposited metadata may require a subscription.
 - `arxiv` searches preprints and accepts native field syntax such as `ti:LoRA`.
-  Preprint results include a PDF link when supplied.
-- `semantic_scholar` searches the Academic Graph API and returns available
-  open-access PDFs. If its public quota is unavailable, set
-  `SEMANTIC_SCHOLAR_API_KEY` to use an authenticated quota.
+- `semantic_scholar` searches the Academic Graph API. If its public quota is
+  unavailable, set `SEMANTIC_SCHOLAR_API_KEY` to use an authenticated quota.
 - `pubmed` searches biomedical publications and reads abstracts for matching
   PubMed IDs.
+- `open_library` searches a book catalog and reports Internet Archive public
+  reading or lending availability when supplied.
 
-Choose an index with `provider` in Pi or `--provider` on the command line.
+Set `UNPAYWALL_EMAIL` to look up the first three DOI results in Unpaywall.
+The lookup adds open-access status and any available PDF location reported
+by Unpaywall, including alternatives to the preferred location.
 
 ### `lookup_web_archive`
 
@@ -327,6 +340,7 @@ Environment variables (all optional):
 | `CHROME_USER_DATA_DIR` | `~/.config/chromium-chatbot` | Profile dir for auto-launch |
 | `CHROME_PATH` / `CHROMIUM_BIN` | auto-detected | Browser binary for auto-launch |
 | `SEMANTIC_SCHOLAR_API_KEY` | unset | Optional Semantic Scholar Academic Graph API key |
+| `UNPAYWALL_EMAIL` | unset | Contact email that enables open-access lookups for DOI results |
 
 ## Troubleshooting
 
