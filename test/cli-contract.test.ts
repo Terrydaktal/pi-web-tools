@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { WEB_TOOL_NAMES } from '../web-search/tool-contract.ts';
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL('../bin/ai-mode-search.ts', import.meta.url));
@@ -33,7 +34,7 @@ test('CLI help states one-shot continuity and extraction budgets', async () => {
   const result = await execute(process.execPath, [cli, '--help']);
   assert.match(result.stdout, /conversations close on exit/);
   assert.match(result.stdout, /50000 chars/);
-  for (const name of ['google_ai_search', 'fetch_webpage', 'extract_webpage_snippets']) {
+  for (const name of WEB_TOOL_NAMES) {
     assert.match(result.stdout, new RegExp(`ai-mode-search.ts ${name} `));
   }
   assert.match(result.stdout, /Compatibility aliases: search, fetch, extract/);

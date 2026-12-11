@@ -14,6 +14,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { buildTurndown } from './markdown.ts';
 import { assertPageHtmlSize } from './page-limits.ts';
+import { extractPageMetadata, type PageMetadata } from './page-metadata.ts';
 
 export { PageSnapshots, type PageSnapshot } from './page-snapshots.ts';
 
@@ -37,12 +38,14 @@ export interface MainContent {
   markdown: string;
   /** True when Readability isolated content; false when we used broader page content. */
   usedReadability: boolean;
+  metadata?: PageMetadata;
 }
 
-export function extractMainContent(html: string, finalUrl?: string): MainContent {
+export function extractMainContent(html: string, finalUrl?: string, metadataUrl = finalUrl): MainContent {
   assertPageHtmlSize(html);
   const dom = new JSDOM(html, { url: finalUrl, virtualConsole: quietVirtualConsole });
   const doc = dom.window.document;
+  const metadata = extractPageMetadata(doc, metadataUrl);
   // Resolve before cloning so Readability and the cleaned-page fallback both retain the browser's link targets.
   if (finalUrl) for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href]')) link.setAttribute('href', link.href);
   const fallbackDoc = doc.cloneNode(true) as Document;
@@ -90,8 +93,9 @@ export function extractMainContent(html: string, finalUrl?: string): MainContent
 
   const turndown = buildTurndown();
   const markdown = turndown.turndown(contentHtml).trim();
+  dom.window.close();
 
-  return { title, contentHtml, text, markdown, usedReadability };
+  return { title, contentHtml, text, markdown, usedReadability, metadata };
 }
 
 // ---------------------------------------------------------------------------

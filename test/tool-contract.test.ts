@@ -31,7 +31,7 @@ function assertWebToolRegistration(tools: Map<string, any>) {
 }
 
 test('web tool aliases translate to canonical names while other tool names stay intact', () => {
-  assert.deepEqual(aliases.map(canonicalWebToolName), WEB_TOOL_NAMES);
+  assert.deepEqual(aliases.map(canonicalWebToolName), ['google_ai_search', 'fetch_webpage', 'extract_webpage_snippets']);
   for (const name of [...WEB_TOOL_NAMES, 'read', 'bash', '__proto__']) {
     assert.equal(canonicalWebToolName(name), name);
   }
@@ -99,6 +99,24 @@ test('search text limits count UTF-8 bytes rather than JavaScript characters', (
 });
 
 const sdk = process.env.PI_TEST_SDK || join(homedir(), '.local/share/qwen-r9700/pi/0.84.2/node_modules/@earendil-works/pi-coding-agent');
+test('parallel first calls through the Pi loader await shared engine imports', {
+  skip: !existsSync(sdk) && 'installed Pi SDK unavailable',
+}, async () => {
+  const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
+  const root = new URL('../', import.meta.url).pathname;
+  const loaded = await loadExtensions([join(root, 'index.ts')], root);
+  assert.deepEqual(loaded.errors, []);
+  const tools = loaded.extensions[0].tools;
+  const aborted = AbortSignal.abort(new Error('Cancelled fixture call'));
+  const execute = (name: string, input: unknown, signal?: AbortSignal) =>
+    tools.get(name).definition.execute(name, input, signal, undefined, context());
+  await Promise.all([
+    assert.rejects(execute('fetch_webpage', { url: 'http://127.0.0.1:1' }), /public network destination/),
+    assert.rejects(execute('render_webpage', { url: 'https://example.com' }, aborted), /Cancelled fixture call/),
+    assert.rejects(execute('lookup_web_archive', { urls: ['https://example.com'] }, aborted), /Cancelled fixture call/),
+  ]);
+});
+
 test('session start advertises canonical web tools and migrates restored alias selections once', {
   skip: !existsSync(sdk) && 'installed Pi SDK unavailable',
 }, async () => {

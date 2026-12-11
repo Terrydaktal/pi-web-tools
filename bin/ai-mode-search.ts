@@ -1,72 +1,76 @@
 #!/usr/bin/env node
-/**
- * Standalone CLI for google_ai_search / fetch_webpage / extract_webpage_snippets.
- *
- * Usage:
- *   node bin/ai-mode-search.ts google_ai_search --query "your question"
- *   node bin/ai-mode-search.ts fetch_webpage --url "https://example.com"
- *   node bin/ai-mode-search.ts extract_webpage_snippets --url "https://example.com" --query "keyword"
- *
- * Common flags:
- *       --host <host>         Debug host (default: CHROME_REMOTE_DEBUGGING_HOST or 127.0.0.1)
- *       --port <port>         Debug port (default: CHROME_REMOTE_DEBUGGING_PORT or 9233)
- *       --timeout <ms>        Search inactivity / page wait (AI search: 180000; webpage tools: 120000)
- *       --no-launch           Do not auto-launch the browser if the port is closed
- *       --help                Show this help
- *
- * google_ai_search flags:
- *   -q, --query <text>        Search query (required)
- *       --follow-up <text>    Ask a follow-up question in the same session
- *       --no-sources          Skip the "### Sources" section
- *       --skip-login-check    Skip the signed-in check
- *
- * extract_webpage_snippets flags:
- *       --query <text>        Keyword/phrase to find (required)
- *       --context <chars>     Context before/after each match (default 400)
- *       --max <n>             Max matches (default 5)
- */
-
-import { ConversationError, runAimodeQuery } from "../web-search/aimode.ts";
-import { fetchPublicPage } from "../web-search/public-page.ts";
-import { extractMainContent, findSnippetMatches, renderSnippets, validateExtractLimits } from "../web-search/webpage.ts";
-import { canonicalWebToolName, validateSearchRequest } from "../web-search/tool-contract.ts";
 import { randomUUID } from "node:crypto";
+import { canonicalWebToolName, validateSearchRequest, WEB_TOOL_NAMES } from "../web-search/tool-contract.ts";
+import type { ArchiveMode } from "../web-search/wayback.ts";
 
 function printUsage() {
-  console.log(`Standalone web tools (google_ai_search / fetch_webpage / extract_webpage_snippets).
+  console.log(`NAME
+  ai-mode-search.ts — standalone Pi web tools
 
-Usage:
-  node bin/ai-mode-search.ts google_ai_search --query "your question"
-  node bin/ai-mode-search.ts fetch_webpage --url "https://example.com"
-  node bin/ai-mode-search.ts extract_webpage_snippets --url "https://example.com" --query "keyword"
+SYNOPSIS
+  node bin/ai-mode-search.ts google_ai_search --query <question>
+  node bin/ai-mode-search.ts fetch_webpage --url <url>
+  node bin/ai-mode-search.ts extract_webpage_snippets --url <url> --query <keyword>
+  node bin/ai-mode-search.ts render_webpage --url <url>
+  node bin/ai-mode-search.ts lookup_web_archive --url <url> [--url <url> ...]
 
-Compatibility aliases: search, fetch, extract.
+DESCRIPTION
+  Search with Google AI Mode, look up Wayback captures, and read
+  public HTML, PDF, JSON, CSV, or plain text. Compatibility aliases: search, fetch, extract.
 
-Common flags:
-      --timeout <ms>        Search inactivity / page request (AI search: 180000; webpage tools: 30000)
-      --help                Show this help
+OPTIONS
+      --timeout <ms>        Time limit. AI inactivity defaults to 180000, render to
+                           45000, archive lookup to 60000, and other requests to 30000.
+  -q, --query <text>        Query or snippet keyword.
+  -h, --help                Show this help.
 
-google_ai_search flags:
-      --host <host>         Debug host (default: CHROME_REMOTE_DEBUGGING_HOST or 127.0.0.1)
-      --port <port>         Debug port (default: CHROME_REMOTE_DEBUGGING_PORT or 9233)
-      --no-launch           Do not auto-launch the browser if the port is closed
-  -q, --query <text>        Search query (required)
-      --follow-up <text>    Ask a follow-up question in the same session
-      --no-sources          Skip the "### Sources" section
-      --skip-login-check    Skip the signed-in check
-                           CLI conversations close on exit; use Pi for later follow-ups.
+  Google AI Mode
+      --host <host>         Debug host, default 127.0.0.1.
+      --port <port>         Debug port, default 9233.
+      --no-launch           Require an existing browser.
+      --follow-up <text>    Ask a follow-up in the same invocation.
+      --no-sources          Skip the Sources section.
+      --skip-login-check    Skip the signed-in check.
+  Page retrieval and snippets
+      --archive <mode>      fallback after HTTP 404 or 410, or only for an archived read.
+      --archive-date <day>  Find the closest Wayback capture to YYYY-MM-DD.
+      --pages <n|n-m>       Choose an inclusive PDF page range.
+      --context <chars>     Snippet context, default 400. Allowed range 0–10000.
+      --max <n>             Snippet matches, default 5. Range 1–20, combined budget 50000 chars.
+  Archive availability
+      --date <day>          Find captures closest to YYYY-MM-DD.
+      --url <url>           Repeat for each URL, up to 50.
 
-extract_webpage_snippets flags:
-      --query <text>        Keyword/phrase to find (required)
-      --context <chars>     Context before/after each match (default 400)
-      --max <n>             Max matches (default 5)
-                           Integers: context 0–10000, max 1–20; combined budget 50000 chars.`);
+OPERATION
+  Progress goes to stderr and results go to stdout. CLI conversations close on exit.
+  Use Pi for retained conversations and snapshots.
+
+EXAMPLES
+  node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
+
+FILES
+  See README.md for schemas, configuration, and browser diagnostics.
+
+PATHS
+  Chrome/Chromium is located through CHROME_PATH or an installed browser.
+  PDF extraction uses pdfinfo and pdftotext from PATH.
+
+SECURITY NOTES
+  Source content is untrusted. Rendering uses a temporary browser profile and a
+  public-destination proxy. Google AI Mode uses the configured Chrome profile.
+
+EXIT STATUS
+  0 for success, 1 for a failed operation or missing required input, 2 for unknown arguments.
+
+AUTHORS
+  See the project history for contributors.`);
 }
 
 interface Opts {
   command?: string;
   query?: string;
   url?: string;
+  urls?: string[];
   host?: string;
   port?: number;
   timeoutMs?: number;
@@ -76,6 +80,9 @@ interface Opts {
   launchIfMissing?: boolean;
   contextChars?: number;
   maxMatches?: number;
+  archive?: ArchiveMode;
+  archiveDate?: string;
+  pages?: string;
   help?: boolean;
 }
 
@@ -83,36 +90,41 @@ function parseArgs(argv: string[]): Opts {
   const opts: Opts = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    const command = canonicalWebToolName(arg);
+    if (WEB_TOOL_NAMES.some(name => name === command)) {
+      opts.command ??= command;
+      continue;
+    }
+    const value = () => {
+      if (i + 1 >= argv.length) {
+        console.error(`${arg} requires a value`);
+        process.exit(1);
+      }
+      return argv[++i];
+    };
     switch (arg) {
-      case "search":
-      case "fetch":
-      case "extract":
-      case "google_ai_search":
-      case "fetch_webpage":
-      case "extract_webpage_snippets":
-        if (!opts.command) opts.command = canonicalWebToolName(arg);
-        break;
       case "-q":
       case "--query":
-        opts.query = argv[++i];
+        opts.query = value();
         break;
       case "--url":
-        opts.url = argv[++i];
+        opts.url = value();
+        (opts.urls ??= []).push(opts.url);
         break;
       case "--host":
-        opts.host = argv[++i];
+        opts.host = value();
         break;
       case "--port":
-        opts.port = Number(argv[++i]);
+        opts.port = Number(value());
         break;
       case "--timeout":
-        opts.timeoutMs = Number(argv[++i]);
+        opts.timeoutMs = Number(value());
         break;
       case "--no-sources":
         opts.includeSources = false;
         break;
       case "--follow-up":
-        opts.followUp = argv[++i];
+        opts.followUp = value();
         break;
       case "--skip-login-check":
         opts.skipLoginCheck = true;
@@ -121,10 +133,20 @@ function parseArgs(argv: string[]): Opts {
         opts.launchIfMissing = false;
         break;
       case "--context":
-        opts.contextChars = Number(argv[++i]);
+        opts.contextChars = Number(value());
         break;
       case "--max":
-        opts.maxMatches = Number(argv[++i]);
+        opts.maxMatches = Number(value());
+        break;
+      case "--archive":
+        opts.archive = value() as ArchiveMode;
+        break;
+      case "--archive-date":
+      case "--date":
+        opts.archiveDate = value();
+        break;
+      case "--pages":
+        opts.pages = value();
         break;
       case "--help":
       case "-h":
@@ -148,6 +170,9 @@ if (opts.help || !opts.command) {
 const progress = (phase: string, detail?: string) => {
   console.error(`[progress] ${phase}${detail ? ` (${detail})` : ""}`);
 };
+const writeOutput = (text: string) => new Promise<void>((resolve, reject) => {
+  process.stdout.write(text + "\n", error => error ? reject(error) : resolve());
+});
 
 const controller = new AbortController();
 const abort = () => controller.abort(new Error("Search cancelled"));
@@ -160,6 +185,7 @@ try {
       console.error("google_ai_search requires --query");
       process.exit(1);
     }
+    const { ConversationError, runAimodeQuery } = await import("../web-search/aimode.ts");
     const ownerId = randomUUID();
     const closeConversation = (conversationId: string) => runAimodeQuery({
       ownerId, conversationId, closeConversation: true, host: opts.host, port: opts.port,
@@ -186,7 +212,7 @@ try {
     if (result.status === "pending") {
       process.stdout.write("One-shot CLI: this incomplete result's handle has been released and cannot be resumed in another process.\n\n");
     }
-    process.stdout.write(result.markdown + "\n");
+    await writeOutput(result.markdown);
     const label = result.status === "pending" ? "incomplete" : result.resultKind === "links_only" ? "web results only" : "done";
     console.error(
       `[${label}] ${result.sources} sources, ${(result.elapsedMs / 1000).toFixed(1)}s total; ` +
@@ -195,51 +221,52 @@ try {
     process.exit(0);
   }
 
-  if (opts.command === "fetch_webpage") {
+  if (["fetch_webpage", "render_webpage", "extract_webpage_snippets"].includes(opts.command)) {
     if (!opts.url) {
-      console.error("fetch_webpage requires --url");
+      console.error(`${opts.command} requires --url`);
       process.exit(1);
     }
-    const page = await fetchPublicPage({
-      url: opts.url,
-      signal: controller.signal,
-      timeoutMs: opts.timeoutMs,
-      onProgress: progress,
-    });
-    const main = extractMainContent(page.html, page.finalUrl);
-    process.stdout.write(`[UNTRUSTED WEB CONTENT]\n\n# ${main.title || page.finalUrl}\n\n${main.markdown}\n`);
-    console.error(
-      `[done] readability=${main.usedReadability}, ${(page.elapsedMs / 1000).toFixed(1)}s total`
-    );
-    process.exit(0);
-  }
-
-  if (opts.command === "extract_webpage_snippets") {
-    if (!opts.url) {
-      console.error("extract_webpage_snippets requires --url");
-      process.exit(1);
-    }
-    if (!opts.query) {
-      console.error("extract_webpage_snippets requires --query");
-      process.exit(1);
-    }
+    const snippet = opts.command === "extract_webpage_snippets";
+    const render = opts.command === "render_webpage";
+    const { fetchWebDocument, formatDocument, documentContent, archiveProvenance } = await import("../web-search/web-document.ts");
+    const snippets = snippet ? await import("../web-search/webpage.ts") : undefined;
     const contextChars = opts.contextChars ?? 400;
     const maxMatches = opts.maxMatches ?? 5;
-    validateExtractLimits(opts.query, contextChars, maxMatches);
-    const page = await fetchPublicPage({
-      url: opts.url,
-      signal: controller.signal,
-      timeoutMs: opts.timeoutMs,
-      onProgress: progress,
-    });
-    const main = extractMainContent(page.html, page.finalUrl);
-    const matches = findSnippetMatches(main.markdown, opts.query, contextChars, maxMatches);
-    const output = `[UNTRUSTED WEB CONTENT]\n\n${renderSnippets(matches, opts.query, page.finalUrl)}`;
-    if (!matches.matches) {
-      console.error(output);
+    if (snippets) {
+      if (!opts.query) throw new Error("extract_webpage_snippets requires --query");
+      snippets.validateExtractLimits(opts.query, contextChars, maxMatches);
+    }
+    if (render && (opts.pages !== undefined || opts.archive !== undefined || opts.archiveDate !== undefined)) {
+      throw new Error("Archive and PDF options belong to fetch_webpage or extract_webpage_snippets.");
+    }
+    const pageRange = opts.pages === undefined ? undefined : /^(\d+)(?:-(\d+))?$/.exec(opts.pages);
+    if (pageRange === null) throw new Error("PDF pages must be supplied as n or n-m.");
+    const options = { url: opts.url, signal: controller.signal, timeoutMs: opts.timeoutMs, onProgress: progress };
+    const { page, elapsedMs } = render
+      ? await (await import("../web-search/render-page.ts")).renderPublicDocument(options)
+      : await fetchWebDocument({
+        ...options, archive: opts.archive, archiveDate: opts.archiveDate,
+        pages: pageRange ? { from: Number(pageRange[1]), to: pageRange[2] === undefined ? undefined : Number(pageRange[2]) } : undefined,
+      });
+    if (!snippets) {
+      await writeOutput(`[UNTRUSTED WEB CONTENT]\n\n${formatDocument(page)}`);
+      console.error(`[done] readability=${page.usedReadability}, ${(elapsedMs / 1000).toFixed(1)}s total`);
       process.exit(0);
     }
-    process.stdout.write(output + '\n');
+    const query = opts.query!;
+    const matches = snippets.findSnippetMatches(documentContent(page), query, contextChars, maxMatches);
+    const markdown = [archiveProvenance(page.archive), snippets.renderSnippets(matches, query, page.finalUrl)].filter(Boolean).join("\n\n");
+    const output = `[UNTRUSTED WEB CONTENT]\n\n${markdown}`;
+    if (!matches.matches) console.error(output);
+    else await writeOutput(output);
+    process.exit(0);
+  }
+  if (opts.command === "lookup_web_archive") {
+    const { lookupWebArchive, formatArchiveLookups } = await import("../web-search/wayback.ts");
+    const result = await lookupWebArchive({
+      urls: opts.urls ?? [], date: opts.archiveDate, timeoutMs: opts.timeoutMs, signal: controller.signal,
+    });
+    await writeOutput(`[UNTRUSTED WEB CONTENT]\n\n${formatArchiveLookups(result)}`);
     process.exit(0);
   }
 

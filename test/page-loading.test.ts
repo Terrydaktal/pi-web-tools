@@ -12,6 +12,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { before, after, test } from 'node:test';
 import CDP from 'chrome-remote-interface';
 import { fetchPageHtml, runAimodeQuery, disposeAimodeConversations } from '../web-search/aimode.ts';
+import { launchPublicBrowser } from '../web-search/browser/browser-launcher.cjs';
+import { startPublicBrowserProxy } from '../web-search/browser/public-proxy.ts';
+import { WEB_TOOL_NAMES } from '../web-search/tool-contract.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const chromePath = process.env.CHROME_TEST_BINARY || '/usr/bin/google-chrome-stable';
@@ -239,6 +242,21 @@ const search = (query: string | undefined, extra = {}) => runAimodeQuery({
 });
 const browserTest = (name: string, fn: (t: any) => Promise<void>, timeout = 15000) => test(name, { skip: !available, timeout }, fn);
 
+browserTest('temporary renderer sends loopback navigations through the public proxy', async () => {
+  const signal = AbortSignal.timeout(8000);
+  const proxy = await startPublicBrowserProxy(signal);
+  try {
+    const browser = await launchPublicBrowser({ proxyPort: proxy.port, signal, chromePath });
+    try {
+      await assert.rejects(fetchPageHtml({
+        url: `${origin}/renderer-private-fixture`, host: '127.0.0.1', port: browser.port,
+        launchIfMissing: false, timeoutMs: 4000, pollIntervalMs: 40, signal,
+      }), /HTTP 403|ERR_HTTP_RESPONSE_CODE_FAILURE/);
+      assert.equal(counts.get('/renderer-private-fixture'), undefined);
+    } finally { await browser.close(); }
+  } finally { await proxy.close(); }
+});
+
 browserTest('fetch loads CSS, images and previously blocked scripts, and waits for delayed content', async () => {
   const page = await fetchPageHtml({ url: `${origin}/page`, port, timeoutMs: 6000, stableMs: 150, pollIntervalMs: 40 });
   assert.match(page.html, /Rendered article: needleword/);
@@ -462,7 +480,7 @@ browserTest('fetch does not present a permanent loading placeholder as a complet
   await assert.rejects(fetchPageHtml({ url: `${origin}/forever`, port, timeoutMs: 400, stableMs: 80, pollIntervalMs: 30 }), /Page content did not settle/);
 });
 
-browserTest('all three registered tools work through the installed Pi extension loader', async (t) => {
+browserTest('AI Mode, fetch, and snippet tools work through the installed Pi extension loader', async (t) => {
   const sdk = process.env.PI_TEST_SDK || join(homedir(), '.local/share/qwen-r9700/pi/0.84.2/node_modules/@earendil-works/pi-coding-agent');
   if (!existsSync(sdk)) { t.skip('Installed Pi SDK unavailable; this loader integration is not validated in this environment.'); return; }
   const names = ['CHROME_REMOTE_DEBUGGING_PORT', 'AI_MODE_URL', 'AI_MODE_SKIP_LOGIN_CHECK', 'AI_MODE_INCLUDE_SOURCES'];
@@ -496,7 +514,7 @@ browserTest('all three registered tools work through the installed Pi extension 
     const loaded = await loadExtensions([wrapper], root);
     assert.deepEqual(loaded.errors, []);
     const tools = loaded.extensions[0].tools;
-    assert.deepEqual([...tools.keys()], ['google_ai_search', 'fetch_webpage', 'extract_webpage_snippets']);
+    assert.deepEqual([...tools.keys()], [...WEB_TOOL_NAMES]);
     for (const [name, params] of [
       ['google_ai_search', { query: 'links-only-pi' }], ['fetch_webpage', { url: `${origin}/page` }],
       ['extract_webpage_snippets', { url: `${origin}/page`, query: 'needleword' }],

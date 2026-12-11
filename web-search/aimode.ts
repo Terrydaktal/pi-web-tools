@@ -1082,7 +1082,7 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
 }
 
 // ---------------------------------------------------------------------------
-// Page fetch engine (for the `fetch_webpage` and `extract_webpage_snippets` tools)
+// CDP renderer (used by render_webpage with an isolated browser)
 // ---------------------------------------------------------------------------
 
 export interface FetchPageOptions {
@@ -1104,6 +1104,8 @@ export interface FetchPageOptions {
   userDataDir?: string;
   /** Browser binary used when auto-launching. */
   chromePath?: string;
+  /** Deny downloads while rendering in the isolated browser. */
+  denyDownloads?: boolean;
   /** Abort signal. */
   signal?: AbortSignal;
   /** Progress callback: (phase, detail?) */
@@ -1200,6 +1202,9 @@ export async function fetchPageHtml(options: FetchPageOptions): Promise<FetchPag
     const Runtime = { evaluate: (params: any) => { options.signal?.throwIfAborted(); return bounded(client.Runtime.evaluate(params), 10000, options.signal); } };
     monitor = new PageMonitor(client);
     await bounded(Promise.all([Page.enable(), client.Runtime.enable(), Network.enable()]), 10000, options.signal);
+    if (options.denyDownloads) {
+      await bounded(Page.setDownloadBehavior({ behavior: 'deny' }), 10000, options.signal);
+    }
 
     // Allow all normal resources; content may depend on styles, scripts and APIs.
     progress('Navigating', options.url);

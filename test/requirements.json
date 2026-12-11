@@ -119,6 +119,21 @@
         "output-files.test.ts",
         "tool-contract.test.ts"
       ]
+    },
+    {
+      "id": "PUBLIC-DOCUMENT-FORMATS",
+      "contract": "Retrieve structured HTML metadata without page execution, preserve JSON and CSV text, and label extracted PDF pages with their original page numbers.",
+      "tests": ["retrieval.test.ts"]
+    },
+    {
+      "id": "PUBLIC-RENDERER-EGRESS",
+      "contract": "Browser HTTP requests and HTTPS tunnels cannot connect to loopback destinations.",
+      "tests": ["retrieval.test.ts"]
+    },
+    {
+      "id": "ARCHIVE-LOOKUP",
+      "contract": "Archive fallback only follows HTTP 404 or 410, replay preserves capture provenance, and bulk lookup distinguishes missing captures from errors.",
+      "tests": ["retrieval.test.ts"]
     }
   ]
 }

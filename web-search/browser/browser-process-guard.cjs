@@ -32,7 +32,7 @@ function profileProcesses(profile) {
 }
 
 async function startBrowserGuard(profile = null) {
-  const worker = fork(__filename, ['--guard'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const worker = fork(__filename, ['--guard'], { execArgv: [], detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   let sequence = 0;
   const pending = new Map();
   worker.on('message', message => {
@@ -207,4 +207,13 @@ async function runGuard() {
 }
 
 if (require.main === module) void runGuard();
-module.exports = { startBrowserGuard, profileProcesses };
+
+function ownTemporaryProfile(profile) {
+  const self = processInfo(process.pid);
+  if (!self) throw new Error('Could not establish temporary browser ownership');
+  fs.writeFileSync(path.join(profile, '.chatbot-profile-owner.json'),
+    JSON.stringify({ application: 'chatbot', pid: self.pid, startTime: self.start }),
+    { flag: 'wx', mode: 0o600 });
+}
+
+module.exports = { startBrowserGuard, profileProcesses, ownTemporaryProfile };

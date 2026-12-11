@@ -1,11 +1,15 @@
 # pi-web-search
 
-Pi extension for Google AI Mode search, public webpage fetching, and keyword
-snippet extraction from public HTML.
+Pi extension for Google AI Mode search, public document retrieval, JavaScript
+rendering, and Wayback recovery.
 
-The intended web loop: `google_ai_search` produces an answer and source URLs; the
-model then uses `fetch_webpage` for the full text or `extract_webpage_snippets`
-for a specific passage.
+| Tool | Use |
+| --- | --- |
+| `google_ai_search` | Google AI Mode answers, source links, and follow-up conversations |
+| `fetch_webpage` | Public HTML and its metadata, text PDFs, JSON, CSV, and plain text |
+| `render_webpage` | Public pages whose content appears after JavaScript runs |
+| `extract_webpage_snippets` | Keyword passages from a URL or retained snapshot |
+| `lookup_web_archive` | Wayback capture availability and capture dates for a list of URLs |
 
 Google AI Mode uses the configured CDP browser profile at
 `127.0.0.1:9233` by default. It launches that browser if the debugging port is
@@ -19,26 +23,24 @@ The launcher stops Chrome and its helpers on failed startup; ready browsers
 remain available between Pi sessions. Startup stderr is capped in
 `<user-data-dir>/chatbot-launch.log`. No sibling checkout is required.
 
-All three tools allow normal page resources, including JavaScript, stylesheets,
-images, fonts and third-party API requests. Content is simplified only when
-converting the rendered page to Markdown.
+Google AI Mode and the renderer let Chrome load normal page resources. The
+document and snippet tools use credential-free HTTP and read the response
+without executing page scripts. `render_webpage` starts a temporary signed-out
+browser with a public-destination proxy.
 
 ## Repository Structure
 
 ```text
 index.ts              Standalone Pi entrypoint
-web-search/           CDP engine, extraction, and response rendering
-  browser/            Browser launcher and process guard
+web-search/           CDP search, public retrieval, and document extractors
+  browser/            Browser launcher, process guard, and renderer proxy
 bin/ai-mode-search.ts  Standalone CLI
 test/                 Browser, CLI, and Pi integration fixtures
 docs/                 Reconstructed source provenance and split history
 ```
 
-The CLI and Pi adapter share the browser search engine and the public HTTP(S)
-fetcher. `google_ai_search` returns answer Markdown and source URLs.
-`fetch_webpage` returns the source HTML's main content as Markdown.
-`extract_webpage_snippets` returns keyword windows with offsets. The Opsec VM
-relay and deployment live in the Opsec repository.
+The CLI and Pi adapter share the same engines. The Opsec VM relay and deployment
+live in the Opsec repository.
 
 The first two commits reconstruct the engine and Pi integration from one
 verified 13 September 2026 runtime archive. The next commit records the later
@@ -148,35 +150,45 @@ does not trigger it. Set `AI_MODE_FRESH_SESSION_FALLBACK=0` to disable recovery.
 
 ### `fetch_webpage`
 
-The fetcher retrieves public HTTP(S) HTML using a credential-free connection.
+The fetcher retrieves public HTTP(S) documents using a credential-free connection.
 It validates the protocol and destination on each redirect and connects to the
-validated DNS addresses. The request has a 30-second default deadline and a
-2 MiB limit on both transferred and decoded bodies.
+validated DNS addresses. The request has a 30-second default deadline. The
+transfer and decoded body limits are 2 MiB for text and 32 MiB for PDFs.
 
-Mozilla Readability extracts the main content, with a cleaned HTML fallback
-for pages where it finds only a small fragment. Turndown renders Markdown and
-resolves links against the final URL. This request reads the HTML supplied by
-the server. Pages that depend on browser execution or sign-in require a
-separately authorized browser workflow.
+- **HTML** Extracts metadata from meta tags, JSON-LD, and matching YouTube
+  player data before running Mozilla Readability. The result includes available
+  fields such as description, publication date, and YouTube view count. Turndown
+  converts the main content to Markdown and resolves links against the final URL.
+- **PDF** Uses Poppler's `pdfinfo` and `pdftotext` and labels text with its original
+  page numbers. Set `pages: {"from": 2, "to": 4}` for a range, or omit `to` for a
+  single page. If text exceeds 4 MiB, request a smaller range. Image-only pages
+  report that they have no extractable text.
+- **JSON, CSV, TSV, and plain text** Returns the decoded response as text,
+  preserving values such as large JSON integers and quoted CSV fields.
+
+Use a URL with `archive: "fallback"` to check Wayback after HTTP 404 or 410.
+For a known-dead page that serves a placeholder with HTTP 200, use
+`archive: "only"`. Optionally supply `archiveDate` in `YYYY-MM-DD` form.
+Archived results include the original URL, the URL read, and its capture date.
 
 The model receives the output with an untrusted-content label. When a result
 exceeds Pi's text limit, `originalWebOutput` records the path, byte count and
 SHA-256 of its complete private Markdown file. `returnedOutputCoverage` marks
 the contents delivered to Pi as complete text or a preview.
 
-In Pi, both webpage tools return a `snapshotId` for eligible results. Supply
-that ID in place of `url` to read or search the same extracted Markdown without
-opening the site again. Supplying a URL always makes a fresh request. Snapshots
+In Pi, the fetch, render, and snippet tools return a `snapshotId` for eligible
+results. Supply that ID to `fetch_webpage` or `extract_webpage_snippets` in place
+of `url` to reuse the same content and metadata. Supplying a URL makes a fresh request. Snapshots
 are held in memory for up to 30 minutes and are cleared when their Pi session
 ends. The extension retains up to 16 pages and 8 MiB of text, evicting the
 oldest first. A page above 2 MiB is returned through the usual output path
-without a snapshot. These limits count UTF-8 bytes of text, titles and URLs.
+without a snapshot. The budget includes the retained metadata and provenance.
 
 ### `extract_webpage_snippets`
 
 1. Loads the URL the same way as `fetch_webpage`, or reads a supplied Pi snapshot.
-2. Finds the first `maxMatches` occurrences in the page Markdown (word-boundary
-   match, with a plain substring fallback).
+2. Finds the first `maxMatches` occurrences in the extracted text and metadata.
+   It prefers word boundaries and falls back to substring matching.
 3. Returns `±contextChars` around each occurrence and merges overlapping windows.
    The result reports the number of selected occurrences, the number of windows,
    each window's offsets and whether more matches exist.
@@ -187,6 +199,23 @@ characters; invalid combinations fail before loading the page. Unicode snippet
 edges preserve surrogate pairs. Oversized rendered output is explicitly
 truncated for Pi and the full result is saved securely, as for `fetch_webpage`.
 
+### `render_webpage`
+
+Accepts a public HTTP(S) URL and an optional `timeoutMs` (default 45 seconds).
+Chrome runs JavaScript and the tool waits for the page text to settle before
+extracting its content. Each call uses a disposable Chrome profile, separate
+from the AI Mode profile. Its proxy checks the actual connection destinations,
+including subresources and redirects. The browser, temporary profile, and
+connections are cleaned up on completion, failure, or cancellation. Rendered
+HTML is limited to 2 MiB and browser traffic to 64 MiB.
+
+### `lookup_web_archive`
+
+Supply up to 50 public URLs and optionally a `date` in `YYYY-MM-DD` form.
+Each result reports the closest available capture URL and timestamp, no
+available capture, or a lookup error. For timestamped YouTube links, a
+missing exact capture triggers a lookup of the canonical watch URL by video ID.
+
 ## One-time setup
 
 To use your Google account, log in to the dedicated profile once:
@@ -196,8 +225,9 @@ To use your Google account, log in to the dedicated profile once:
 ```
 
 Signed-out profiles can also answer searches. `google_ai_search` works even if
-the chatbot itself is not running. `fetch_webpage` and `extract_webpage_snippets`
-visit destination sites directly and do not require a Google sign-in.
+the chatbot itself is not running. Chrome/Chromium is required for
+`google_ai_search` and `render_webpage`. Poppler's `pdfinfo` and `pdftotext`
+are required for PDF extraction.
 
 ## Install for Pi
 
@@ -209,8 +239,7 @@ mkdir -p "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
 ln -s "$PWD" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-web-search"
 ```
 
-Reload Pi after installing. The extension registers only `google_ai_search`,
-`fetch_webpage`, and `extract_webpage_snippets`. Run `npm test` to verify it.
+Reload Pi after installing to register the tools above. Run `npm test` to verify it.
 
 ## Standalone CLI
 
@@ -221,9 +250,13 @@ node bin/ai-mode-search.ts google_ai_search --query "What is the capital of Fran
 node bin/ai-mode-search.ts google_ai_search --query "When is Astra released?" --follow-up "Now dig for leaks and prediction-market data."
 node bin/ai-mode-search.ts fetch_webpage --url "https://example.com"
 node bin/ai-mode-search.ts extract_webpage_snippets --url "https://example.com" --query "phrase" --context 80
+node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
+node bin/ai-mode-search.ts fetch_webpage --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY" --archive only
+node bin/ai-mode-search.ts render_webpage --url https://quotes.toscrape.com/js/
+node bin/ai-mode-search.ts lookup_web_archive --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY"
 ```
 
-Progress goes to stderr; the result goes to stdout.
+Progress goes to stderr and the result goes to stdout.
 
 ## Configuration
 
@@ -234,7 +267,7 @@ Environment variables (all optional):
 | `CHROME_REMOTE_DEBUGGING_HOST` | `127.0.0.1` | Debug host |
 | `CHROME_REMOTE_DEBUGGING_PORT` | `9233` | Debug port |
 | `AI_MODE_URL` | `https://www.google.com/search?udm=50` | AI mode base URL |
-| `AI_MODE_TIMEOUT_MS` | `180000` for `google_ai_search`; `120000` for `fetch_webpage`/`extract_webpage_snippets` | Search inactivity limit; navigation/page settling limit |
+| `AI_MODE_TIMEOUT_MS` | `180000` | Google AI Mode search inactivity limit |
 | `AI_MODE_MAX_WAIT_MS` | `600000` (at least the inactivity limit by default) | Maximum wait per AI response, including an actively growing answer |
 | `AI_MODE_FRESH_SESSION_FALLBACK` | on | Retry one confirmed initial Google generation failure in an isolated signed-out context |
 | `AI_MODE_SKIP_LOGIN_CHECK` | off | Skip the signed-in check |
@@ -263,14 +296,14 @@ Environment variables (all optional):
 
 ## Validation
 
-Run `node --test test/*.test.ts test/*.test.mjs` for startup, browser
-conversation, extraction, ownership, CLI, secure-output, bundle and session
-transcript search regression tests. Browser cases require an
+Run `npm test` for startup, browser conversation, extraction, ownership, CLI,
+secure-output, and integration regression tests. Browser cases require an
 installed Chrome/Chromium binary (`CHROME_TEST_BINARY` overrides the default).
-Browser integration tests use an isolated Chrome profile and local fixture pages;
-they close the browser they create and do not use Google or your signed-in profile.
+The page-loading tests start and close a Chrome process with an isolated profile
+and local fixture pages.
 On a desktop the page-loading tests use a small 720x540 Chrome window. Without
 a display, or with `CHROME_TEST_HEADLESS=1`, they run without a visible window.
+
 The Pi loader checks use `PI_TEST_SDK` or the local pinned Pi 0.84.2 SDK.
 The Opsec packaging check uses `OPSEC_SEARCH_GUEST` or the local Opsec guest
 source. Tests requiring an unavailable browser, SDK or Opsec source report a skip.
