@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 
 export const WEB_TOOL_NAMES = [
   'google_ai_search', 'fetch_webpage', 'extract_webpage_snippets', 'render_webpage',
-  'web_search', 'lookup_web_archive',
+  'web_search', 'scholarly_search', 'lookup_web_archive',
 ] as const;
 export const SEARCH_KINDS = ['web', 'news', 'images'] as const;
+export const SCHOLAR_PROVIDERS = ['crossref', 'arxiv', 'semantic_scholar', 'pubmed'] as const;
 export const MAX_ARCHIVE_URLS = 50;
 
 /** Translate restored tool selections without changing saved chat history. */

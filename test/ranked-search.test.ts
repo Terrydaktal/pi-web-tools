@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatRankedResults, searchRankedWeb } from "../web-search/ranked-search.ts";
 import { fetchPublicResource, PublicHttpError } from "../web-search/public-page.ts";
+import { searchScholarly } from "../web-search/scholarly-search.ts";
 
 function resource(text: string, url: string, mediaType = "application/xml") {
   return { body: Buffer.from(text), contentType: mediaType, mediaType, finalUrl: url, elapsedMs: 0 };
@@ -182,4 +183,53 @@ test("empty image searches name all providers that completed and distinguish a p
       assert.match(text, /Bing and Openverse returned no matching results/);
     }
   }
+});
+
+test("scholarly providers expose publication fields, abstracts, and primary links", async () => {
+  const queries: string[] = [];
+  const arxivFeed = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>https://arxiv.org/abs/1234.56789v1</id>
+    <title>A preprint</title><summary>A technical abstract.</summary><published>2025-01-07T12:00:00Z</published>
+    <author><name>Test Author</name></author><link title="pdf" href="https://arxiv.org/pdf/1234.56789v1"/>
+  </entry></feed>`;
+  const pubmedArticle = `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>12345</PMID><Article>
+    <ArticleTitle>A clinical article</ArticleTitle><Journal><Title>Journal</Title></Journal>
+    <Abstract><AbstractText Label="METHODS">A randomized test.</AbstractText></Abstract>
+  </Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1234/example</ArticleId></ArticleIdList>
+  </PubmedData></PubmedArticle></PubmedArticleSet>`;
+  const transport = {
+    json: async ({ url }: { url: string }) => {
+      queries.push(url);
+      const { hostname } = new URL(url);
+      if (hostname === "api.crossref.org") return { message: {
+        title: ["A DOI lookup"], DOI: "10.1234/example", URL: "https://doi.org/10.1234/example",
+        published: { "date-parts": [[2025, 1]] }, abstract: "<jats:p>Publisher abstract.</jats:p>",
+      } };
+      if (hostname === "api.semanticscholar.org") return { data: [{
+        title: "Indexed study", url: "https://www.semanticscholar.org/paper/123",
+        publicationDate: "2025-01-07", externalIds: { DOI: "10.1234/example" },
+        openAccessPdf: { url: "https://publisher.test/paper.pdf" },
+      }] };
+      return { esearchresult: { idlist: ["12345"] } };
+    },
+    resource: async ({ url }: { url: string }) => {
+      queries.push(url);
+      return resource(url.includes("export.arxiv.org") ? arxivFeed : pubmedArticle, url);
+    },
+  };
+  const crossref = await searchScholarly({ query: "10.1234/example", provider: "crossref" }, transport);
+  assert.equal(crossref.papers[0].published, "2025-01");
+  assert.equal(crossref.papers[0].abstract, "Publisher abstract.");
+  assert.match(queries[0], /works\/10\.1234%2Fexample/);
+  const arxiv = await searchScholarly({ query: "ti:preprint", provider: "arxiv" }, transport);
+  assert.equal(arxiv.papers[0].arxivId, "1234.56789v1");
+  assert.equal(arxiv.papers[0].pdfUrl, "https://arxiv.org/pdf/1234.56789v1");
+  const semantic = await searchScholarly({ query: "study", provider: "semantic_scholar" }, transport);
+  assert.equal(semantic.papers[0].pdfUrl, "https://publisher.test/paper.pdf");
+  const pubmed = await searchScholarly({ query: "clinical", provider: "pubmed" }, transport);
+  assert.equal(pubmed.papers[0].pmid, "12345");
+  assert.equal(pubmed.papers[0].abstract, "METHODS: A randomized test.");
+  assert.equal(pubmed.papers[0].doi, "10.1234/example");
+  await assert.rejects(searchScholarly({ query: "study", provider: "semantic_scholar" }, {
+    ...transport, json: async () => { throw new PublicHttpError(429); },
+  }), /Semantic Scholar rate limit/);
 });

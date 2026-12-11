@@ -1,11 +1,12 @@
 # pi-web-search
 
-Pi extension for ranked web, news, and image search, Google AI Mode, public
-document retrieval, JavaScript rendering, and Wayback recovery.
+Pi extension for ranked web, news, image, and scholarly search, Google AI Mode,
+public document retrieval, JavaScript rendering, and Wayback recovery.
 
 | Tool | Use |
 | --- | --- |
 | `web_search` | Ranked web, news, or image results with optional excerpts read from the source pages |
+| `scholarly_search` | Papers from Crossref, arXiv, Semantic Scholar, or PubMed |
 | `google_ai_search` | Google AI Mode answers, source links, and follow-up conversations |
 | `fetch_webpage` | Public HTML and its metadata, text PDFs, JSON, CSV, and plain text |
 | `render_webpage` | Public pages whose content appears after JavaScript runs |
@@ -238,6 +239,24 @@ a 2,200 UTF-16 code unit limit and the excerpts share a 4,800-unit limit in
 total. A direct excerpt includes the final URL. Read longer passages with
 `fetch_webpage`.
 
+### `scholarly_search`
+
+Searches Crossref by default. Supply a title or topic for a bibliographic
+search, or a bare DOI for an exact Crossref lookup. Set an optional `limit`
+from 1 to 20. Records include publication dates, authors, identifiers,
+abstracts, and links when the selected provider supplies them.
+
+- `crossref` searches bibliographic metadata or looks up a DOI.
+- `arxiv` searches preprints and accepts native field syntax such as `ti:LoRA`.
+  Preprint results include a PDF link when supplied.
+- `semantic_scholar` searches the Academic Graph API and returns available
+  open-access PDFs. If its public quota is unavailable, set
+  `SEMANTIC_SCHOLAR_API_KEY` to use an authenticated quota.
+- `pubmed` searches biomedical publications and reads abstracts for matching
+  PubMed IDs.
+
+Choose an index with `provider` in Pi or `--provider` on the command line.
+
 ### `lookup_web_archive`
 
 Supply up to 50 public URLs and optionally a `date` in `YYYY-MM-DD` form.
@@ -284,6 +303,8 @@ node bin/ai-mode-search.ts fetch_webpage --url "https://www.youtube.com/watch?v=
 node bin/ai-mode-search.ts render_webpage --url https://quotes.toscrape.com/js/
 node bin/ai-mode-search.ts web_search --query "progressive web apps" --site web.dev --read-top 2
 node bin/ai-mode-search.ts web_search --kind images --query "Lake District reservoir"
+node bin/ai-mode-search.ts scholarly_search --query "digital cognitive behavioral therapy"
+node bin/ai-mode-search.ts scholarly_search --provider pubmed --query "digital cognitive behavioral therapy"
 node bin/ai-mode-search.ts lookup_web_archive --url "https://www.youtube.com/watch?v=1gs3Yv7NUXY"
 ```
 
@@ -305,6 +326,7 @@ Environment variables (all optional):
 | `AI_MODE_INCLUDE_SOURCES` | on | Toggle the Sources section |
 | `CHROME_USER_DATA_DIR` | `~/.config/chromium-chatbot` | Profile dir for auto-launch |
 | `CHROME_PATH` / `CHROMIUM_BIN` | auto-detected | Browser binary for auto-launch |
+| `SEMANTIC_SCHOLAR_API_KEY` | unset | Optional Semantic Scholar Academic Graph API key |
 
 ## Troubleshooting
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { canonicalWebToolName, validateSearchRequest, WEB_TOOL_NAMES } from "../web-search/tool-contract.ts";
+import { canonicalWebToolName, SCHOLAR_PROVIDERS, validateSearchRequest, WEB_TOOL_NAMES } from "../web-search/tool-contract.ts";
 import type { SearchKind } from "../web-search/ranked-search.ts";
+import type { ScholarProvider } from "../web-search/scholarly-search.ts";
 import type { ArchiveMode } from "../web-search/wayback.ts";
 
 function printUsage() {
@@ -14,10 +15,11 @@ SYNOPSIS
   node bin/ai-mode-search.ts extract_webpage_snippets --url <url> --query <keyword>
   node bin/ai-mode-search.ts render_webpage --url <url>
   node bin/ai-mode-search.ts web_search --query <terms> [--kind web|news|images]
+  node bin/ai-mode-search.ts scholarly_search --query <terms> [--provider <provider>]
   node bin/ai-mode-search.ts lookup_web_archive --url <url> [--url <url> ...]
 
 DESCRIPTION
-  Search the web, look up Wayback captures, and read
+  Search the web and scholarly indexes, look up Wayback captures, and read
   public HTML, PDF, JSON, CSV, or plain text. Compatibility aliases: search, fetch, extract.
 
 OPTIONS
@@ -38,14 +40,16 @@ OPTIONS
       --pages <n|n-m>       Choose an inclusive PDF page range.
       --context <chars>     Snippet context, default 400. Allowed range 0–10000.
       --max <n>             Snippet matches, default 5. Range 1–20, combined budget 50000 chars.
-  Ranked search
+  Ranked and scholarly search
   -q, --query <text>        Query or snippet keyword.
       --kind <kind>         web, news, or images. Default web.
       --site <domain>       Limit ranked source URLs to this domain and its subdomains.
       --since <day>         Earliest date for ranked web or news results, YYYY-MM-DD.
       --until <day>         Latest date for ranked web or news results, YYYY-MM-DD.
-      --limit <n>           Maximum ranked results, range 1–20.
+      --limit <n>           Maximum ranked or scholarly results, range 1–20.
       --read-top <n>        Open 0–3 ranked source pages and include excerpts.
+      --provider <name>     Scholarly index. Default crossref.
+                           ${SCHOLAR_PROVIDERS.join(", ")}.
   Archive availability
       --date <day>          Find captures closest to YYYY-MM-DD.
       --url <url>           Repeat for each URL, up to 50.
@@ -53,9 +57,11 @@ OPTIONS
 OPERATION
   Progress goes to stderr and results go to stdout. CLI conversations close on exit.
   Use Pi for retained conversations and snapshots.
+  Scholarly search queries one index per request. Use --provider to select the index.
 
 EXAMPLES
   node bin/ai-mode-search.ts web_search --query "service worker" --site web.dev --read-top 2
+  node bin/ai-mode-search.ts scholarly_search --provider pubmed --query "digital cognitive behavioral therapy"
   node bin/ai-mode-search.ts fetch_webpage --url https://arxiv.org/pdf/2106.09685 --pages 2-4
 
 FILES
@@ -99,6 +105,7 @@ interface Opts {
   until?: string;
   limit?: number;
   readTop?: number;
+  provider?: ScholarProvider;
   help?: boolean;
 }
 
@@ -181,6 +188,9 @@ function parseArgs(argv: string[]): Opts {
         break;
       case "--read-top":
         opts.readTop = Number(value());
+        break;
+      case "--provider":
+        opts.provider = value() as ScholarProvider;
         break;
       case "--help":
       case "-h":
@@ -302,6 +312,15 @@ try {
       limit: opts.limit, readTop: opts.readTop, timeoutMs: opts.timeoutMs, signal: controller.signal,
     });
     await writeOutput(`[UNTRUSTED WEB CONTENT]\n\n${formatRankedResults(result)}`);
+    process.exit(0);
+  }
+  if (opts.command === "scholarly_search") {
+    const { searchScholarly, formatScholarlyResults } = await import("../web-search/scholarly-search.ts");
+    const result = await searchScholarly({
+      query: opts.query ?? "", provider: opts.provider, limit: opts.limit,
+      timeoutMs: opts.timeoutMs, signal: controller.signal,
+    });
+    await writeOutput(`[UNTRUSTED WEB CONTENT]\n\n${formatScholarlyResults(result)}`);
     process.exit(0);
   }
   if (opts.command === "lookup_web_archive") {

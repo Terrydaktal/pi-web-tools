@@ -1,4 +1,4 @@
-/** Pi adapters for Google AI Mode, ranked search, and public document retrieval. */
+/** Pi adapters for Google AI Mode, ranked and scholarly search, and public document retrieval. */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -11,7 +11,7 @@ import { Type } from "typebox";
 import { PageSnapshots, type PageSnapshot } from "./page-snapshots.ts";
 import { saveOriginalWebOutput } from "./output-files.ts";
 import {
-  canonicalWebToolName, MAX_ARCHIVE_URLS, SEARCH_KINDS,
+  canonicalWebToolName, MAX_ARCHIVE_URLS, SCHOLAR_PROVIDERS, SEARCH_KINDS,
   WEB_TOOL_NAMES, searchOwnerId, validateSearchRequest, type SearchRequest,
 } from "./tool-contract.ts";
 import type { DocumentOptions } from "./web-document.ts";
@@ -48,6 +48,7 @@ const loadWebpage = lazyEngine(() => import("./webpage.ts"));
 const loadDocument = lazyEngine(() => import("./web-document.ts"));
 const loadRenderer = lazyEngine(() => import("./render-page.ts"));
 const loadRankedSearch = lazyEngine(() => import("./ranked-search.ts"));
+const loadScholarlySearch = lazyEngine(() => import("./scholarly-search.ts"));
 const loadWayback = lazyEngine(() => import("./wayback.ts"));
 let disposeAimodeConversations: typeof import("./aimode.ts").disposeAimodeConversations | undefined;
 
@@ -329,6 +330,30 @@ export default function registerWebSearch(pi: ExtensionAPI,
       const { searchRankedWeb, formatRankedResults } = await loadRankedSearch();
       const result = await searchRankedWeb({ ...params, signal });
       const { output, ...coverage } = await renderWebOutput("search", formatRankedResults(result));
+      return { content: [{ type: "text", text: output }], details: { ...result, ...coverage } };
+    },
+  });
+
+  pi.registerTool({
+    name: "scholarly_search",
+    label: "Scholarly Search",
+    description: "Find papers in Crossref, arXiv, Semantic Scholar, or PubMed. Returns publication metadata, abstracts, identifiers, and access links when available.",
+    promptSnippet: "Find scholarly papers, abstracts, and publication identifiers",
+    promptGuidelines: [
+      "Crossref is the default for general scholarly searches and DOI lookups. Choose arXiv for preprints, Semantic Scholar for paper discovery, or PubMed for biomedical literature.",
+      "Open a paper's source or PDF to verify claims that need more context than the abstract.",
+    ],
+    parameters: Type.Object({
+      query: Type.String({ description: "Paper title, topic, DOI, or native provider query." }),
+      provider: Type.Optional(Type.Union(SCHOLAR_PROVIDERS.map(provider => Type.Literal(provider)), {
+        description: "Scholarly index to search. Defaults to Crossref.",
+      })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+    }, { additionalProperties: false }),
+    async execute(_toolCallId, params, signal) {
+      const { searchScholarly, formatScholarlyResults } = await loadScholarlySearch();
+      const result = await searchScholarly({ ...params, signal });
+      const { output, ...coverage } = await renderWebOutput("search", formatScholarlyResults(result));
       return { content: [{ type: "text", text: output }], details: { ...result, ...coverage } };
     },
   });

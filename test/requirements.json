@@ -139,6 +139,11 @@
       "id": "RANKED-SEARCH",
       "contract": "Preserve rank order within a provider, reject unrelated hits, enforce domain and date bounds, and limit directly attributed excerpts.",
       "tests": ["ranked-search.test.ts", "duckduckgo-web.test.ts", "google-news.test.ts", "ranked-excerpts.test.ts"]
+    },
+    {
+      "id": "SCHOLARLY-PUBLICATION-FIELDS",
+      "contract": "Search Crossref, arXiv, Semantic Scholar, or PubMed individually and preserve returned publication dates, abstracts, identifiers, and PDF links when available.",
+      "tests": ["ranked-search.test.ts"]
     }
   ]
 }
