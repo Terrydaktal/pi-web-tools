@@ -35,7 +35,7 @@ test('CLI help states one-shot continuity and extraction budgets', async () => {
   assert.match(result.stdout, /conversations close on exit/);
   assert.match(result.stdout, /50000 chars/);
   for (const name of WEB_TOOL_NAMES) {
-    assert.match(result.stdout, new RegExp(`ai-mode-search.ts ${name} `));
+    assert.match(result.stdout, new RegExp(`bin/ai-mode-search\\.ts ${name} `));
   }
   assert.match(result.stdout, /Compatibility aliases: search, fetch, extract/);
 });

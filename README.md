@@ -366,10 +366,18 @@ Environment variables (all optional):
 Run `npm test` for startup, browser conversation, extraction, ownership, CLI,
 secure-output, and integration regression tests. Browser cases require an
 installed Chrome/Chromium binary (`CHROME_TEST_BINARY` overrides the default).
-The page-loading tests start and close a Chrome process with an isolated profile
-and local fixture pages.
-On a desktop the page-loading tests use a small 720x540 Chrome window. Without
-a display, or with `CHROME_TEST_HEADLESS=1`, they run without a visible window.
+
+- `test/page-loading.test.ts` covers conversation behavior, ownership, and
+  browser page loading.
+- `test/browser-cli-recovery.test.ts` covers the one-shot CLI, isolated
+  session recovery, and bounded tab cleanup.
+- `test/browser-pi-loading.test.ts` covers the installed Pi extension, page
+  readiness, and AI Mode generation and error handling.
+
+The three files share `test/fixtures/browser-fixture.ts`. Each file starts
+and closes its own Chrome process with a temporary profile and local fixture
+pages on separate localhost ports. The fixture runs Chrome headless by default.
+Set `CHROME_TEST_HEADLESS=0` with a display to show a 720x540 Chrome window.
 
 The Pi loader checks use `PI_TEST_SDK` or the local pinned Pi 0.84.2 SDK.
 The Opsec packaging check uses `OPSEC_SEARCH_GUEST` or the local Opsec guest

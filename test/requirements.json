@@ -6,6 +6,7 @@
       "id": "WEB-TOOL-NAMES",
       "contract": "Only canonical web tool names are registered; old names remain internal mappings and restored active selections migrate without rewriting saved history; CLI aliases are retained",
       "tests": [
+        "browser-pi-loading.test.ts",
         "tool-contract.test.ts",
         "cli-contract.test.ts"
       ]
@@ -14,6 +15,7 @@
       "id": "SEARCH-CONTINUITY",
       "contract": "Completed searches retain owned handles for later follow-ups. A rejected submission exposes the handle and preserves the last completed turn for reading or retry.",
       "tests": [
+        "browser-cli-recovery.test.ts",
         "page-loading.test.ts",
         "tool-contract.test.ts"
       ]
@@ -29,6 +31,8 @@
       "id": "SEARCH-LINKS-ONLY",
       "contract": "A links-only response triggers one fresh conversation for the exact question, including when a pending turn completes on resume. The result carries the replacement handle, and the old tab closes. A second links-only response retains its label, sources and readable handle. An explicit next question starts a fresh search. Paired calls preserve both responses, and a cited generated answer stays in its original conversation.",
       "tests": [
+        "browser-cli-recovery.test.ts",
+        "browser-pi-loading.test.ts",
         "page-loading.test.ts"
       ]
     },
@@ -79,6 +83,7 @@
       "id": "SEARCH-REMOTE-OUTPUT",
       "contract": "Remote transport never silently trims an answer and reports completion; Pi truncation is labelled with secure full output",
       "tests": [
+        "browser-pi-loading.test.ts",
         "output-files.test.ts"
       ]
     },
@@ -95,18 +100,20 @@
       "contract": "A stable Bing results page can finish with its optional related-search XHR or Fetch still open. Other content requests continue to gate completion, including when a redirect changes which resource is pending.",
       "tests": [
         "page-monitor.test.ts",
-        "page-loading.test.ts"
+        "page-loading.test.ts",
+        "browser-pi-loading.test.ts"
       ]
     },
     {
       "id": "WEB-PAGE-SNAPSHOT",
       "contract": "Fresh pages resolve links relative to the final URL and document base. Pi snapshot handles read the same rendered version across fetch and snippet calls, enforce owner and expiry, and bound retained bytes and count.",
-      "tests": ["webpage.test.ts", "page-loading.test.ts"]
+      "tests": ["webpage.test.ts", "browser-pi-loading.test.ts"]
     },
     {
       "id": "EXTRACT-BOUNDS",
       "contract": "Validate integer and aggregate extraction limits before network work, preserve complete Unicode characters, count occurrences and merged windows independently and report additional matches beyond the cap",
       "tests": [
+        "browser-pi-loading.test.ts",
         "webpage.test.ts",
         "cli-contract.test.ts",
         "tool-contract.test.ts"
@@ -127,8 +134,8 @@
     },
     {
       "id": "PUBLIC-RENDERER-EGRESS",
-      "contract": "Browser HTTP requests and HTTPS tunnels cannot connect to loopback destinations.",
-      "tests": ["retrieval.test.ts"]
+      "contract": "Browser HTTP requests and HTTPS tunnels cannot connect to loopback destinations. CDP still waits for delayed public page content.",
+      "tests": ["retrieval.test.ts", "page-loading.test.ts", "browser-pi-loading.test.ts"]
     },
     {
       "id": "ARCHIVE-LOOKUP",
@@ -136,14 +143,9 @@
       "tests": ["retrieval.test.ts"]
     },
     {
-      "id": "RANKED-SEARCH",
-      "contract": "Preserve rank order within a provider, reject unrelated hits, enforce domain and date bounds, and limit directly attributed excerpts.",
+      "id": "RANKED-AND-SCHOLARLY-SEARCH",
+      "contract": "Preserve rank order within a provider, reject unrelated hits, enforce domain and date bounds, limit directly attributed excerpts, and preserve scholarly identifiers and links.",
       "tests": ["ranked-search.test.ts", "duckduckgo-web.test.ts", "google-news.test.ts", "ranked-excerpts.test.ts"]
-    },
-    {
-      "id": "SCHOLARLY-PUBLICATION-FIELDS",
-      "contract": "Search Crossref, arXiv, Semantic Scholar, or PubMed individually and preserve returned publication dates, abstracts, identifiers, and PDF links when available.",
-      "tests": ["ranked-search.test.ts"]
     },
     {
       "id": "SCHOLARLY-PROVIDERS-AND-ACCESS",
