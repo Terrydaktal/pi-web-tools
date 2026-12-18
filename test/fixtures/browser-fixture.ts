@@ -33,6 +33,7 @@ export function createBrowserFixture() {
     `<section data-xid="aim-mars-turn-root" aria-busy="${busy}"><div data-xid="VpUvz">${text}</div></section>`;
   const linksOnlyPage = readFileSync(new URL('./links-only.html', import.meta.url), 'utf8');
   const retainedPanelPage = readFileSync(new URL('./retained-panel.html', import.meta.url), 'utf8');
+  const responseFooterPage = readFileSync(new URL('./response-footer.html', import.meta.url), 'utf8');
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://fixture');
     counts.set(url.pathname + url.search, (counts.get(url.pathname + url.search) || 0) + 1);
@@ -75,6 +76,10 @@ export function createBrowserFixture() {
     if (url.pathname === '/followup-event') return res.end('ok');
     if (url.pathname !== '/ai') { res.statusCode = 404; return res.end('Missing fixture'); }
     const query = url.searchParams.get('q');
+    if (query?.startsWith('footer-')) {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(responseFooterPage);
+    }
     if (query === 'sections-with-citations') {
       const citation = (key: string) => `<span><a href="/goto?url=${key}" style="display:inline-block;width:1px;height:1px" aria-label="Source ${key}"></a><button aria-label="Source ${key} Related results"></button></span>`;
       return html(res, '<section data-xid="aim-mars-turn-root"><ul><li><a href="/goto?url=B">Reference B</a></li></ul>' +

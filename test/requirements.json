@@ -44,6 +44,15 @@
       ]
     },
     {
+      "id": "SEARCH-COMPLETION",
+      "contract": "A fresh Google ready announcement and enabled feedback actions in the current answer allow completion on two matching idle polls. Disabled buttons, active generation, text awaiting a fade-in and pending content delay extraction. Earlier announcements and hidden footers cannot confirm a response. Other layouts retain text stability checks.",
+      "tests": [
+        "page-loading.test.ts",
+        "page-monitor.test.ts",
+        "browser-pi-loading.test.ts"
+      ]
+    },
+    {
       "id": "SEARCH-VISIBLE-ANSWER",
       "contract": "Extract the verified visible turn and exclude hidden stale response markup",
       "tests": [

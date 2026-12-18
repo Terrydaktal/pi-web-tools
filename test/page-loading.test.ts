@@ -42,6 +42,56 @@ browserTest('numeric changes in an AI response still reset its completion wait',
   assert(result.elapsedMs >= 1000);
 });
 
+// Leave enough time for several polls, but less than the default five-second
+// minimum fallback. Success requires Google's explicit completion signals.
+const confirmedWait = { maxWaitMs: 2000, stableMs: undefined, pollIntervalMs: undefined };
+
+async function finishResponse(tabId: string) {
+  const client = await CDP({ port: fixture.port, target: tabId });
+  try {
+    const result = await client.Runtime.evaluate({ expression: 'window.finishResponse()' });
+    assert.equal(result.exceptionDetails, undefined);
+  } finally { await client.close(); }
+}
+
+browserTest('a disabled Google footer holds a paused answer past text stability and confirms it on resume', async () => {
+  const paused = await search('footer-paused', { maxWaitMs: 500 });
+  assert.equal(paused.status, 'pending');
+  assert.match(paused.markdown, /Looks finished/);
+  await finishResponse(paused.tabId!);
+  const done = await search(undefined, { conversationId: paused.conversationId, ...confirmedWait });
+  assert.equal(done.status, 'complete');
+  assert.equal(done.markdown, 'Finished with a final sentence.');
+  assert.equal(done.tabId, paused.tabId);
+});
+
+browserTest('the ready footer cannot cause extraction while the final line is still invisible', async () => {
+  const answer = await search('footer-reveal', confirmedWait);
+  assert.equal(answer.status, 'complete');
+  assert.match(answer.markdown, /The last line fades in\./);
+});
+
+for (const mode of ['stale', 'thinking', 'hidden']) {
+  browserTest(`a follow-up needs its own enabled footer and a fresh ready announcement (${mode})`, async () => {
+    const first = await search('footer-' + mode, confirmedWait);
+    assert.equal(first.status, 'complete');
+    assert.equal(first.markdown, 'Original answer.');
+    const pending = await search(undefined, {
+      conversationId: first.conversationId, followUp: 'What else?', maxWaitMs: 500,
+      stableMs: mode === 'hidden' ? undefined : 120,
+    });
+    assert.equal(pending.status, 'pending');
+    assert.match(pending.markdown, /Partial second answer/);
+    if (mode === 'stale') {
+      await finishResponse(first.tabId!);
+      const done = await search(undefined, { conversationId: first.conversationId, ...confirmedWait });
+      assert.equal(done.status, 'complete');
+      assert.equal(done.markdown, 'Finished with a final sentence.');
+      assert.equal(done.newTurnVerified, true);
+    }
+  });
+}
+
 browserTest('search ignores hidden error/captcha elements and error phrases in answer text', async () => {
   const result = await search('hidden');
   assert.equal(result.status, 'complete');

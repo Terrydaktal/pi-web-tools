@@ -18,6 +18,10 @@ export interface PageSnapshot {
   /** Present when Google places the logical turn in a panel inside a shared turn root. */
   responseScopeId?: string;
   responseAnswerIds?: string[];
+  /** Google reuses the live region but replaces its text node for each announcement. */
+  readyAnnouncementId?: string;
+  /** Enabled response actions in the last visible section of the newest turn. */
+  readyFooterId?: string;
   busy: boolean;
   busyText: string;
   issue: { kind: string; detail: string; code?: string } | null;
@@ -65,7 +69,7 @@ function inspectDocument(selectors: string[], previous?: TurnBaseline, followUp?
   }
   const turnRoots = Array.from(document.querySelectorAll('[data-xid="aim-mars-turn-root"]')).filter(visible);
   const state = (globalThis as any).__piAimodeTurnIdentity ||= { nodes: new WeakMap(), next: 0, nonce: [...crypto.getRandomValues(new Uint32Array(4))].join('-') };
-  const identity = (node: Element) => {
+  const identity = (node: Node) => {
     let id = state.nodes.get(node);
     if (!id) { id = `${state.nonce}:${++state.next}`; state.nodes.set(node, id); }
     return id;
@@ -110,12 +114,34 @@ function inspectDocument(selectors: string[], previous?: TurnBaseline, followUp?
   }
   const main = document.querySelector('main, [role="main"], article') || document.body;
   const scope = selectors.length ? (responseScope || turn || main) : main;
-  const controls = Array.from(document.querySelectorAll('button, [role="button"]')).filter(visible);
-  const stop = selectors.length && controls.some(el =>
+  const stop = selectors.length && Array.from(document.querySelectorAll('button, [role="button"]')).some(el =>
     /^(stop|stop (generating|generation|response|responding|answer|answering|thinking|searching))\b/i.test(
       el.getAttribute('aria-label') || textOf(el)
-    )
+    ) && visible(el)
   );
+  // Google's page-wide screen reader announcement is separate from the answer
+  // and from its clipboard status. Never match these phrases in generated prose.
+  const announcements = selectors.length ? Array.from(document.querySelectorAll(
+    'body > [id^="goog-lr-"][aria-live="polite"]'
+  )).filter(visible) : [];
+  const thinking = announcements.some(el => normalize(textOf(el)) === 'ai mode is thinking about your query');
+  const ready = announcements.find(el => normalize(textOf(el)) === 'ai mode response is ready')?.firstChild;
+
+  // The footer and even data-complete="true" can arrive before Google
+  // finishes rendering. The feedback buttons start disabled. Previous turns
+  // keep their enabled buttons, including when a follow-up shares their root.
+  const footer = turn === turnRoots.at(-1) ? turnAnswers.at(-1)?.querySelector('[data-xid="Gd7Hsc"]') : null;
+  const feedback = footer && visible(footer) ? ['Good response', 'Bad response'].map(label =>
+    footer.querySelector(`button[aria-label="${label}"]`)
+  ).filter((el): el is Element => !!el && visible(el)) : [];
+  const feedbackDisabled = feedback.some(el => el.matches(':disabled') || el.closest('[aria-disabled="true"], [inert]'));
+  // innerText includes paragraphs queued for a fade-in. Extraction removes
+  // zero-opacity nodes, so wait until that text is visible. Ignore spinners.
+  const revealingText = turnAnswers.some(section => section.getAnimations({ subtree: true }).some(({ effect, playState }) =>
+    playState === 'running' && effect instanceof KeyframeEffect && effect.target &&
+    Number.isFinite(effect.getComputedTiming().endTime) && getComputedStyle(effect.target).opacity === '0' &&
+    Number(effect.getKeyframes().at(-1)?.opacity) > 0 && textOf(effect.target)
+  ));
   const loadingText = /^(generating|thinking|searching|working|loading|please wait)\b/i;
   const labelOf = (el: Element) => el.getAttribute('aria-label') ||
     (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => textOf(document.getElementById(id))).join(' ').trim() ||
@@ -189,8 +215,11 @@ function inspectDocument(selectors: string[], previous?: TurnBaseline, followUp?
     headingIds: headings.map(identity),
     responseScopeId: responseScope ? identity(responseScope) : undefined,
     responseAnswerIds: responseScope ? turnAnswers.map(identity) : undefined,
+    readyAnnouncementId: ready ? identity(ready) : undefined,
+    readyFooterId: footer && feedback.length === 2 && !feedbackDisabled ? identity(footer) : undefined,
     answerCount: answers.length,
-    busy: Boolean(stop || busyNodes.length || placeholder || (responseScope && turn?.getAttribute('aria-busy') === 'true')),
+    busy: Boolean(stop || busyNodes.length || placeholder || (responseScope && turn?.getAttribute('aria-busy') === 'true') ||
+      (!issue && (thinking || feedbackDisabled || revealingText))),
     busyText: busyNodes.map(labelOf).filter(Boolean).join(' ').slice(0, 300) || (placeholder ? mainText : ''),
     issue,
   };
@@ -358,7 +387,7 @@ export interface ContentWaitOptions {
   stableMs: number;
   pollIntervalMs: number;
   minAnswerLength?: number;
-  previousAnswer?: TurnIdentity & Pick<PageSnapshot, 'text' | 'answerCount'>;
+  previousAnswer?: TurnIdentity & Pick<PageSnapshot, 'text' | 'answerCount' | 'readyAnnouncementId'>;
   expectedFollowUp?: string;
   signal?: AbortSignal;
   onProgress?: (phase: string, detail?: string) => void;
@@ -378,6 +407,7 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
   let lastText = '';
   let lastReadinessText = '';
   let lastTurnId: string | undefined;
+  let lastCompletion: string | undefined;
   let lastBusyText = '';
   let issueKey = '';
   let issueSince = started;
@@ -389,6 +419,7 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
         options.signal, baseline, options.expectedFollowUp);
     } catch (error) {
       if (isNavigationRace(error)) {
+        lastCompletion = undefined;
         await delay(options.pollIntervalMs, undefined, { signal: options.signal });
         continue;
       }
@@ -408,10 +439,11 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
     // new words/rows still restart the wait, and snapshots/HTML keep real values.
     // AI answers must settle exactly, including answers consisting of numbers.
     const readinessText = isAnswer ? text : text.replace(/\d+/g, '#');
-    if (readinessText !== lastReadinessText || (isAnswer && snapshot.turnId !== lastTurnId)) {
+    if (readinessText !== lastReadinessText || (isAnswer && (snapshot.turnId !== lastTurnId || snapshot.busy))) {
       lastReadinessText = readinessText;
       lastTurnId = snapshot.turnId;
       lastChangeAt = now;
+      lastCompletion = undefined;
     }
     if (snapshot.busyText !== lastBusyText) {
       lastBusyText = snapshot.busyText;
@@ -429,11 +461,18 @@ export async function waitForContent(monitor: PageMonitor, options: ContentWaitO
     if (issue && now - issueSince >= 2000 && (!snapshot.busy || issue.kind !== 'error')) {
       throw new PageIssueError(snapshot);
     }
-    const quiet = monitor.pendingRequests === 0 && now - monitor.lastNetworkChangeAt >= Math.min(500, options.stableMs);
     const hasContent = !isAnswer || (isNewAnswer && text.length >= (options.minAnswerLength ?? 1));
-    if (snapshot.hasBody && snapshot.readyState !== 'loading' && hasContent && !snapshot.busy && !issue && quiet && now - lastChangeAt >= options.stableMs) {
-      return snapshot;
-    }
+    const readable = snapshot.hasBody && snapshot.readyState !== 'loading' && hasContent &&
+      !snapshot.busy && !issue && monitor.pendingRequests === 0;
+    // Confirm both signals and exactly the same text on consecutive idle polls.
+    // A retained page can still be announcing readiness for the previous answer.
+    const completion = readable && isAnswer && snapshot.readyFooterId && snapshot.readyAnnouncementId
+      ? `${snapshot.readyFooterId}/${snapshot.readyAnnouncementId}` : undefined;
+    if (completion) {
+      if (completion === lastCompletion && snapshot.readyAnnouncementId !== previous?.readyAnnouncementId) return snapshot;
+    } else if (readable && now - lastChangeAt >= options.stableMs &&
+        now - monitor.lastNetworkChangeAt >= Math.min(500, options.stableMs)) return snapshot;
+    lastCompletion = completion;
     if (now - lastReportAt >= 10000) {
       options.onProgress?.(!isNewAnswer ? 'Waiting for a new Google response turn' :
         isAnswer ? 'Waiting for AI mode to finish' : 'Waiting for page content',

@@ -63,9 +63,14 @@ revisions. See [the history record](docs/HISTORY.md) and
    still answer). Reports persistent visible error UI or main-document network
    failures, including Google's plain-text initial-response failure message;
    hidden widgets, earlier failed turns and error phrases in the answer are not failures.
-4. Waits for the response to stop changing (stable for 5–7 s), content requests
-   to finish and visible generation/loading controls to clear. Answer progress
-   extends the inactivity timeout. Short completed answers are accepted.
+4. Checks for Google's “AI Mode response is ready” announcement and enabled
+   feedback buttons under the current answer. Two consecutive checks (125 ms
+   apart by default) must agree on the text, footer and announcement. A
+   follow-up needs a fresh announcement even when Google reuses the page.
+   The tool waits through pending content requests, disabled feedback buttons,
+   generation indicators and text still hidden by a fade-in. Layouts without
+   these completion signals use the 5–7 second text stability check. Progress
+   extends the inactivity timeout, and short completed answers are accepted.
 5. Extracts the response (LaTeX images → `$...$`, media stripped,
    "About this response" / "Share public link" boilerplate removed,
    `[object Object]` rendering bugs removed) and converts it to Markdown.

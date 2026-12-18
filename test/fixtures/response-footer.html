@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AI Mode response actions</title>
+<main>
+  <div data-xid="aim-mars-turn-root">
+    <div>
+      <div data-xid="VpUvz">
+        <p>Original answer.</p>
+        <div data-xid="Gd7Hsc" data-complete="true">
+          <div>AI responses may include mistakes. <a href="#help">Learn more</a></div>
+          <button aria-label="Copy text"></button>
+          <button aria-label="Good response"></button>
+          <button aria-label="Bad response"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div data-xid="aim-mars-input-plate">
+    <textarea aria-label="Ask anything"></textarea>
+    <button data-xid="input-plate-send-button" aria-label="Send">Send</button>
+  </div>
+</main>
+<div id="goog-lr-3" aria-live="polite">AI Mode response is ready</div>
+<script>
+  const mode = new URLSearchParams(location.search).get('q');
+  const live = document.getElementById('goog-lr-3');
+  const turn = document.querySelector('[data-xid="aim-mars-turn-root"]');
+  const original = turn.firstElementChild;
+  if (mode === 'footer-paused') {
+    live.textContent = '';
+    original.querySelector('p').textContent = 'Looks finished.';
+    for (const button of original.querySelectorAll('button')) button.disabled = true;
+  }
+  if (mode === 'footer-reveal') {
+    const last = document.createElement('p');
+    last.textContent = 'The last line fades in.';
+    original.querySelector('p').after(last);
+    last.animate([{ opacity: 0 }, { opacity: 1 }], { delay: 700, duration: 100, fill: 'backwards' });
+  }
+  document.querySelector('[aria-label="Send"]').onclick = () => {
+    const panel = original.cloneNode(true);
+    const heading = document.createElement('div');
+    heading.setAttribute('role', 'heading');
+    heading.textContent = document.querySelector('textarea').value;
+    panel.prepend(heading);
+    panel.querySelector('p').textContent = 'Partial second answer.';
+    turn.append(panel);
+    if (mode === 'footer-thinking') live.textContent = 'AI Mode is thinking about your query';
+    if (mode === 'footer-hidden') {
+      panel.querySelector('[data-xid="Gd7Hsc"]').hidden = true;
+      live.textContent = 'AI Mode response is ready';
+    }
+  };
+  window.finishResponse = () => {
+    const panel = turn.lastElementChild;
+    panel.querySelector('p').textContent = 'Finished with a final sentence.';
+    for (const button of panel.querySelectorAll('button')) button.disabled = false;
+    live.textContent = 'AI Mode response is ready';
+  };
+</script>

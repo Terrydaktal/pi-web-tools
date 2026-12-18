@@ -83,3 +83,31 @@ test('fetch waits for delayed results and returns them while the related-search 
   const snapshot = await waitForContent(monitor, { timeoutMs: 500, stableMs: 0, pollIntervalMs: 5 });
   assert.equal(snapshot.text, 'Library branch directory: Sunday hours 10 am to 4 pm');
 });
+
+test('explicit AI completion requires consecutive matching samples without busy UI, errors or pending content', async t => {
+  const client = new EventEmitter();
+  const monitor = monitorMainFrame(client);
+  t.after(() => monitor.dispose());
+  const answer = {
+    url: 'https://www.google.com/search?udm=50', readyState: 'complete', hasBody: true,
+    turnId: 'turn', text: '42', answerCount: 1, busy: false, busyText: '', issue: null,
+    readyFooterId: 'actions', readyAnnouncementId: 'ready',
+  };
+  const samples = [
+    { ...answer, text: '4' }, answer,
+    { ...answer, busy: true }, answer,
+    { ...answer, issue: { kind: 'error', detail: 'Temporary error' } }, answer,
+    { ...answer, readyFooterId: 'replaced' }, answer,
+    { ...answer, readyAnnouncementId: 'replaced' }, answer,
+  ];
+  let polls = 0;
+  monitor.snapshot = async () => {
+    const index = polls++;
+    if (index === samples.length) request(client, 'Fetch', answer.url, { documentURL: answer.url });
+    if (index === samples.length + 2) client.emit('Network.loadingFinished', { requestId: 'request' });
+    return samples[index] ?? answer;
+  };
+  const result = await waitForContent(monitor, { selectors: ['[data-xid="VpUvz"]'], timeoutMs: 1000, stableMs: 5000, pollIntervalMs: 5 });
+  assert.equal(result.text, '42');
+  assert.equal(polls, samples.length + 4, 'two in-flight samples and two idle confirmations');
+});

@@ -53,11 +53,11 @@ export interface AimodeOptions {
   timeoutMs?: number;
   /** Maximum wait per response, even with continuing activity. Default: AI_MODE_MAX_WAIT_MS or 600000. */
   maxWaitMs?: number;
-  /** Poll interval in ms. Default: 500 */
+  /** Poll interval in ms. Default: 125 */
   pollIntervalMs?: number;
   /** Minimum answer length before we consider a response started. Default: 1 */
   minAnswerLength?: number;
-  /** How long the answer must be unchanged before we consider it done. Default: random 5-7s */
+  /** Text stability fallback when Google provides no confirmed completion. Default: random 5-7s */
   stableMs?: number;
   /** Skip the signed-in check. Default: AI_MODE_SKIP_LOGIN_CHECK */
   skipLoginCheck?: boolean;
@@ -846,7 +846,7 @@ async function runAimodeQueryAttempt(options: AimodeOptions, useTemporarySession
   const port = options.port || positiveTimeout(process.env.CHROME_REMOTE_DEBUGGING_PORT, 9233);
   const timeoutMs = positiveTimeout(options.timeoutMs ?? process.env.AI_MODE_TIMEOUT_MS, 180000);
   const maxWaitMs = positiveTimeout(options.maxWaitMs ?? process.env.AI_MODE_MAX_WAIT_MS, Math.max(timeoutMs, 600000));
-  const pollIntervalMs = options.pollIntervalMs || 500;
+  const pollIntervalMs = options.pollIntervalMs || 125;
   const stableMs = options.stableMs ?? randomMs(5000, 7000);
   const includeSources = options.includeSources ?? resolveBoolEnv('AI_MODE_INCLUDE_SOURCES', true);
   const answerSelectors = ["[data-xid='aim-mars-turn-root'] [data-xid='VpUvz']"];
