@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, writeFile, rm, stat, symlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
@@ -200,16 +200,15 @@ test('installed Pi loader packages the Opsec facade and carries trusted continua
   const names = ['CHROME_PATH', 'CHROME_REMOTE_DEBUGGING_HOST', 'CHROME_REMOTE_DEBUGGING_PORT', 'CHROME_USER_DATA_DIR'];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   try {
-    // Rewrite only this isolated packaging fixture; installed/project files are
-    // neither aliased nor changed. Nested helpers remain the actual sources.
-    const source = await readFile(join(opsecGuest, 'extension.mjs'), 'utf8');
-    const packaged = source.replaceAll('/opt/opsec-web-tools/tasks/searchtool/', root);
-    await writeFile(join(directory, 'extension.mjs'), packaged, { mode: 0o600 });
-    for (const module of ['search-client.mjs', 'search-contract.mjs']) {
-      await writeFile(join(directory, module), await readFile(join(opsecGuest, module)), { mode: 0o600 });
+    const service = join(directory, 'service');
+    await mkdir(service);
+    await mkdir(join(directory, 'tasks'));
+    await symlink(root, join(directory, 'tasks', 'searchtool'));
+    for (const module of ['extension.mjs', 'search-client.mjs', 'search-contract.mjs']) {
+      await copyFile(join(opsecGuest, module), join(service, module));
     }
     const { loadExtensions } = await import(pathToFileURL(join(sdk, 'dist/core/extensions/loader.js')).href);
-    const loaded = await loadExtensions([join(directory, 'extension.mjs')], root);
+    const loaded = await loadExtensions([join(service, 'extension.mjs')], root);
     assert.deepEqual(loaded.errors, []);
     const tools = loaded.extensions[0].tools;
     assertWebToolRegistration(tools);
